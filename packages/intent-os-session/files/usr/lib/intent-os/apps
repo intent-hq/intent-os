@@ -106,9 +106,14 @@ def focus(title):
 
 
 def launch(app_id):
-    """The running Intent receives this launch's arguments and this copy exits."""
+    """The running Intent receives this launch's arguments and this copy exits.
+
+    One token, --open-app=<id>: Chromium forwards a second launch's command line
+    with its own switches inserted before the first positional argument, so
+    Intent 2.406 and older lose the id of `--open-app <id>`.
+    """
     command = os.environ.get("INTENT_OS_INTENT") or str(Path.home() / ".local/lib/intent-os/Intent.AppImage")
-    subprocess.Popen([command, "--open-app", app_id], stdin=subprocess.DEVNULL,
+    subprocess.Popen([command, f"--open-app={app_id}"], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 

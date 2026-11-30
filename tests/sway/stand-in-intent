@@ -3,7 +3,7 @@
 with the titles and app_ids that Intent uses (spec "Window identity").
 
   stand-in-intent                  the main window: title "Intent", app_id "intent"
-  stand-in-intent --open-app <id>  focus the app's window if open, else open it
+  stand-in-intent --open-app=<id>  focus the app's window if open, else open it
   stand-in-intent --dock           the dock: title "Intent Dock", 240x48
 
 The app list is INTENT_OS_APPS_FILE (the apps.json that Intent writes). An app
@@ -62,11 +62,11 @@ def open_app(app_id):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--open-app"] and len(sys.argv) == 3:
-        open_app(sys.argv[2])
+    if len(sys.argv) == 2 and sys.argv[1].startswith("--open-app="):
+        open_app(sys.argv[1].removeprefix("--open-app="))
     elif sys.argv[1:] == ["--dock"]:
         window("Intent Dock", "intent", size=(240, 48))
     elif not sys.argv[1:]:
         window("Intent", "intent")
     else:
-        sys.exit("usage: stand-in-intent [--open-app <id> | --dock]")
+        sys.exit("usage: stand-in-intent [--open-app=<id> | --dock]")
