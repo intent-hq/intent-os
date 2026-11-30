@@ -1,12 +1,15 @@
 #!/usr/bin/python3
 """Intent apps on Intent OS: list them, and open or focus one.
 
-  apps list         JSON array of installed and open apps, for the top bar
-  apps open <id>    focus the app's window if it is open, else ask Intent to open it
+  apps list           JSON array of installed and open apps, for the top bar
+  apps open <id>      focus the app's window if it is open, else ask Intent to open it
+  apps launcher       "true" when the running Intent has the Apps launcher, else "false"
+  apps open-launcher  ask Intent to open its Apps launcher
 
 Intent writes the installed list to $XDG_STATE_HOME/intent/apps.json:
-  {"version": 1, "apps": [{"id", "name", "icon", "windowTitle"}]}
-so this needs no daemon credentials. An app window has the title
+  {"version": 1, "launcher": true, "apps": [{"id", "name", "icon", "windowTitle"}]}
+so this needs no daemon credentials. "launcher": true says that Intent opens its
+Apps launcher on --open-app-launcher; older Intent builds leave it out. An app window has the title
 "Intent App: <name>" (intent-os-windows gives it its own workspace).
 """
 import json
@@ -29,13 +32,26 @@ def state_file():
     return Path(state) / "intent/apps.json"
 
 
-def installed():
-    """Installed apps from the state file. A missing or bad file is an empty list."""
+def state():
+    """The state file's document, or None when it is missing or not version 1."""
     try:
         data = json.loads(state_file().read_text())
     except (OSError, ValueError):
-        return []
-    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("apps"), list):
+        return None
+    if not isinstance(data, dict) or data.get("version") != 1:
+        return None
+    return data
+
+
+def has_launcher():
+    data = state()
+    return data is not None and data.get("launcher") is True
+
+
+def installed():
+    """Installed apps from the state file. A missing or bad file is an empty list."""
+    data = state()
+    if data is None or not isinstance(data.get("apps"), list):
         return []
     apps = []
     for app in data["apps"]:
@@ -105,16 +121,29 @@ def focus(title):
     return result.returncode == 0
 
 
-def launch(app_id):
+def launch_intent(argument):
     """The running Intent receives this launch's arguments and this copy exits.
 
-    One token, --open-app=<id>: Chromium forwards a second launch's command line
-    with its own switches inserted before the first positional argument, so
-    Intent 2.406 and older lose the id of `--open-app <id>`.
+    One token per request (--open-app=<id>, --open-app-launcher): Chromium forwards
+    a second launch's command line with its own switches inserted before the first
+    positional argument, so Intent 2.406 and older lose the id of `--open-app <id>`.
     """
     command = os.environ.get("INTENT_OS_INTENT") or str(Path.home() / ".local/lib/intent-os/Intent.AppImage")
-    subprocess.Popen([command, f"--open-app={app_id}"], stdin=subprocess.DEVNULL,
+    subprocess.Popen([command, argument], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def launch(app_id):
+    launch_intent(f"--open-app={app_id}")
+
+
+def open_launcher():
+    """Only an Intent that wrote "launcher": true knows the argument."""
+    if not has_launcher():
+        print("intent-os-apps: this Intent has no Apps launcher", file=sys.stderr)
+        return 1
+    launch_intent("--open-app-launcher")
+    return 0
 
 
 def open_app(key):
@@ -138,7 +167,12 @@ def main(argv):
         return 0
     if len(argv) == 3 and argv[1] == "open":
         return open_app(argv[2])
-    print("usage: apps list | apps open <id>", file=sys.stderr)
+    if argv[1:] == ["launcher"]:
+        print("true" if has_launcher() else "false")
+        return 0
+    if argv[1:] == ["open-launcher"]:
+        return open_launcher()
+    print("usage: apps list | apps open <id> | apps launcher | apps open-launcher", file=sys.stderr)
     return 2
 
 
