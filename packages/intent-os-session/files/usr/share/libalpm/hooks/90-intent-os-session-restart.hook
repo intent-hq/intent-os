@@ -1,0 +1,13 @@
+# An update replaces the session programs on disk, but running services keep
+# the old code until the next login (the top bar ran 6 days without its CPU and
+# memory widgets). Restart them after the transaction.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = intent-os-session
+
+[Action]
+Description = Restarting Intent OS session services...
+When = PostTransaction
+Exec = /usr/lib/intent-os/restart-session-services
