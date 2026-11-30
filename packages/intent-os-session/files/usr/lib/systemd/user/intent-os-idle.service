@@ -6,3 +6,6 @@ PartOf=intent-os-session.target
 ExecStart=/usr/lib/intent-os/idle
 Restart=always
 RestartSec=2
+# The lock screen runs in this unit. A restart (after an update) stops only
+# swayidle, so a locked screen stays locked.
+KillMode=process

@@ -1,0 +1,19 @@
+#!/bin/bash
+# Run by the pacman hook after intent-os-session changes: load the new unit
+# files and restart the services that are running, so they use the new code.
+# intent.service is left alone: Intent updates and restarts itself. An error
+# here never fails the package transaction.
+set -u
+
+USER_SERVICES=(intent-os-top-bar.service intent-os-idle.service
+  intent-os-keep-awake.service intent-os-windows.service)
+SYSTEM_SERVICES=(intent-energy-log.service)
+
+systemctl daemon-reload || true
+systemctl try-restart --no-block "${SYSTEM_SERVICES[@]}" || true
+
+for user in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $2}'); do
+  systemctl --user -M "$user@" daemon-reload 2>/dev/null || continue
+  systemctl --user -M "$user@" try-restart --no-block "${USER_SERVICES[@]}" || true
+done
+exit 0
