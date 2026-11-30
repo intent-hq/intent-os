@@ -13,7 +13,7 @@
 # Intent is a stand-in (tests/sway/stand-in-intent) that sets the window
 # titles and app_ids of spec "Window identity" until the Intent build has
 # the open-app entry. INTENT_CMD=<path> runs another build: it must accept
-# --open-app <id> and read INTENT_OS_APPS_FILE (the stand-in apps.json).
+# --open-app=<id> and read INTENT_OS_APPS_FILE (the stand-in apps.json).
 #
 # Artifacts in the out dir: NN-<step>.json (sway tree), NN-<step>-<output>.png,
 # apps-NN-<step>.json (apps helper list), sway.log, result.txt.
