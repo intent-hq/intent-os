@@ -5,9 +5,11 @@ It takes no space. A 2 px strip waits at the top edge; when the pointer
 touches it, the bar opens on top of Intent and closes once the pointer
 leaves it. The menu button opens the device actions.
 
-The installed Intent apps (from the state file Intent writes, read by the
-apps helper next to this file) sit after the brand. A dot marks an open app.
-Click: focus the app's window when it is open, else ask Intent to open it.
+After the brand, an Apps button opens Intent's Apps launcher (search and a
+grid of the installed apps). An Intent without the launcher (its state file has
+no "launcher": true, read by the apps helper next to this file) gets one button
+per installed app instead: a dot marks an open app, and a click focuses the
+app's window when it is open, else asks Intent to open it.
 """
 import json
 import os
@@ -41,6 +43,7 @@ I_MUTED = "\U000f075f"
 I_BRIGHTNESS = "\U000f00e0"
 I_POWER = "\U000f0425"
 I_MENU = "\U000f035c"
+I_APPS = "\U000f003b"
 I_RESTART_INTENT = "\U000f0450"
 I_REBOOT = "\U000f0709"
 I_LOW_POWER = "\U000f124d"
@@ -479,19 +482,37 @@ class TopBar(Gtk.Window):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, unix_signal.SIGUSR1, self.peek)
 
     def refresh_apps(self):
-        try:
-            apps = json.loads(output(APPS, "list") or "[]")
-        except ValueError:
-            apps = []
+        if output(APPS, "launcher").strip() == "true":
+            apps = "launcher"
+        else:
+            try:
+                apps = json.loads(output(APPS, "list") or "[]")
+            except ValueError:
+                apps = []
         if apps == self.apps_shown:
             return False
         self.apps_shown = apps
         for child in self.apps_box.get_children():
             self.apps_box.remove(child)
-        for app in apps:
-            self.apps_box.pack_start(self.app_button(app), False, False, 0)
+        if apps == "launcher":
+            self.apps_box.pack_start(self.launcher_button(), False, False, 0)
+        else:
+            for app in apps:
+                self.apps_box.pack_start(self.app_button(app), False, False, 0)
         self.apps_box.show_all()
         return False
+
+    def launcher_button(self):
+        box = Gtk.EventBox()
+        row = Gtk.Box(spacing=6)
+        row.pack_start(Gtk.Label(label=I_APPS), False, False, 0)
+        row.pack_start(Gtk.Label(label="Apps"), False, False, 0)
+        box.add(row)
+        box.get_style_context().add_class("button")
+        box.set_tooltip_text("Open the Apps launcher in Intent")
+        box.get_accessible().set_name("Apps")
+        box.connect("button-press-event", lambda *_: run(APPS, "open-launcher"))
+        return box
 
     def app_button(self, app):
         box = Gtk.EventBox()

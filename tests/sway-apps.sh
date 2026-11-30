@@ -7,6 +7,9 @@
 #   4. Opening an open app from the other screen focuses its window; no
 #      second window opens. The top bar lists both apps as open.
 #   5. Closing an app window removes its workspace; focus goes back.
+#   6. With an Intent that has the Apps launcher ("launcher": true in apps.json),
+#      the top bar shows one Apps button instead of the apps, and it opens the
+#      launcher with --open-app-launcher.
 # The session scripts run from this checkout: the sway config, the window
 # service, the top bar and the apps helper.
 #
@@ -148,6 +151,8 @@ wait_for 10 is_on_own_ws "Intent" || fail "the Intent window did not open alone"
 [[ $(ws_of "Intent") == 1 && $(output_of 1) == HEADLESS-1 ]] || fail "Intent is not on workspace 1 of the first screen"
 [[ $(apps list | jq -c '[.[] | [.id, .open]]') == '[["notes",false],["timer",false]]' ]] ||
   fail "apps list does not show the two installed apps as not open"
+[[ $(apps launcher) == false ]] || fail "apps launcher is true without \"launcher\": true"
+apps open-launcher 2>/dev/null && fail "apps open-launcher ran for an Intent without the launcher"
 snap intent
 
 step "Open Notes from the first screen"
@@ -244,4 +249,28 @@ apps open notes
 wait_for 10 is_on_own_ws "Intent App: Notes" || fail "Notes did not open again on its own workspace"
 snap notes-reopen
 
-result "PASS: Intent and two apps on three workspaces; switch, focus an open app, top bar entries, close"
+step "Top bar with the Apps launcher: one Apps button, no app buttons"
+jq '. + {launcher: true}' "$INTENT_OS_APPS_FILE" >"$RUN/apps.json" && mv "$RUN/apps.json" "$INTENT_OS_APPS_FILE"
+[[ $(apps launcher) == true ]] || fail "apps launcher is not true with \"launcher\": true"
+apps open-launcher || fail "apps open-launcher failed"
+wait_for 5 grep -qx open-app-launcher "$XDG_RUNTIME_DIR/stand-in-launcher" ||
+  fail "Intent did not get --open-app-launcher"
+swaymsg -q "workspace number 1"
+kill -USR1 "$BAR_PID"
+sleep 0.5
+grim -o HEADLESS-1 "$OUT/top-bar-launcher-HEADLESS-1.png"
+python3 - "$OUT/top-bar-launcher-HEADLESS-1.png" <<'EOF' || fail "the top bar still shows app buttons with the launcher"
+import sys
+import gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+img = GdkPixbuf.Pixbuf.new_from_file(sys.argv[1])
+rs, ch, px = img.get_rowstride(), img.get_n_channels(), img.get_pixels()
+band = [tuple(px[y * rs + x * ch:y * rs + x * ch + 3]) for y in range(4, 24) for x in range(110, 420)]
+icon = sum(all(abs(a - b) < 12 for a, b in zip(c, (0xdd, 0xec, 0x61))) for c in band)
+print(f"top bar with launcher: Notes icon pixels {icon}")
+sys.exit(0 if icon == 0 else 1)
+EOF
+snap top-bar-launcher
+
+result "PASS: Intent and two apps on three workspaces; switch, focus an open app, top bar entries, close, Apps launcher button"

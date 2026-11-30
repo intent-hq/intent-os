@@ -4,6 +4,8 @@ with the titles and app_ids that Intent uses (spec "Window identity").
 
   stand-in-intent                  the main window: title "Intent", app_id "intent"
   stand-in-intent --open-app=<id>  focus the app's window if open, else open it
+  stand-in-intent --open-app-launcher
+                                   record the request in $XDG_RUNTIME_DIR/stand-in-launcher
   stand-in-intent --dock           the dock: title "Intent Dock", 240x48
 
 The app list is INTENT_OS_APPS_FILE (the apps.json that Intent writes). An app
@@ -64,9 +66,12 @@ def open_app(app_id):
 if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1].startswith("--open-app="):
         open_app(sys.argv[1].removeprefix("--open-app="))
+    elif sys.argv[1:] == ["--open-app-launcher"]:
+        with open(os.path.join(os.environ["XDG_RUNTIME_DIR"], "stand-in-launcher"), "a") as f:
+            f.write("open-app-launcher\n")
     elif sys.argv[1:] == ["--dock"]:
         window("Intent Dock", "intent", size=(240, 48))
     elif not sys.argv[1:]:
         window("Intent", "intent")
     else:
-        sys.exit("usage: stand-in-intent [--open-app=<id> | --dock]")
+        sys.exit("usage: stand-in-intent [--open-app=<id> | --open-app-launcher | --dock]")
