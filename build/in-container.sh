@@ -193,7 +193,8 @@ snapshot_downloads() {
   local tmp=$WORK/snapshot conf repos out set
   rm -rf "$tmp" && mkdir -p "$tmp/db" "$tmp/cache"
   if [[ $ARCH == aarch64 ]]; then
-    repos=(core extra alarm) out=$OUT/alarm
+    # aur too: Arch Linux ARM's pacman.conf lists it, so devices ask for it.
+    repos=(core extra alarm aur) out=$OUT/alarm
     write_alarm_mirrorlist "$tmp/mirrorlist"
   else
     repos=(core extra) out=$OUT/arch
@@ -237,6 +238,19 @@ snapshot_downloads() {
     $(sed -E 's|^([^ ]+) (.*)-[^-]+-[^-]+-[^-]+$|\1/\2|' "$out/downloads.txt") >/dev/null
   local repo file
   while read -r repo file; do mv "$tmp/cache/$file" "$out/$repo/$file"; done < "$out/downloads.txt"
+  # pacman also downloads each package's .sig; three misses make it skip
+  # our copy for the rest of the run.
+  log "Saving their signatures"
+  local servers
+  mapfile -t servers < <(sed -n 's/^Server = //p' "$tmp/mirrorlist" | sed "s/\$arch/$ARCH/")
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  awk '{print $1 "/" $2}' "$out/downloads.txt" | xargs -d '\n' -P 8 -I{} sh -c '
+    rel=$1 out=$2; shift 2
+    repo=${rel%%/*} file=${rel#*/}
+    for s in "$@"; do
+      curl -fsSL --retry 2 -o "$out/$rel.sig" "$(printf %s "$s" | sed "s/\$repo/$repo/")/$file.sig" && exit 0
+    done
+    rm -f "$out/$rel.sig"; echo "warning: no signature for $rel" >&2' _ {} "$out" "${servers[@]}"
 }
 
 
