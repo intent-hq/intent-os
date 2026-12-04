@@ -44,22 +44,41 @@ QUIRKS_DIR=$SRC/packages/intent-os-base/files/usr/share/intent-os/quirks.d
 : "${ARCHIVE_DATE:?set ARCHIVE_DATE, for example 2026/11/15}"
 : "${BUILD_ID:?set BUILD_ID}"
 
-# The tested Arch snapshot first. archive.archlinux.org has no mirror and
-# stalls now and then; pacman then falls back to the current Arch mirrors.
+# Every download comes from static.intentapp.dev first (CloudFront over our
+# own copy, published by CI), then from the upstream hosts. A file missing
+# from the copy (403 or 404) makes pacman try the next server, so a partial
+# copy never breaks an install.
+STATIC_URL=https://static.intentapp.dev
+GITHUB_RELEASES=https://github.com/intent-hq/intent-os/releases/download
+# shellcheck disable=SC2016 # pacman expands $arch
+INTENT_OS_SERVERS="Server = $STATIC_URL/os/repo/\$arch
+Server = $GITHUB_RELEASES/repo-\$arch"
+
+# x86_64: the tested Arch snapshot (our copy, then archive.archlinux.org,
+# which has no mirror and stalls now and then), then the current Arch mirrors.
 write_mirrorlist() {
   # shellcheck disable=SC2016 # pacman expands $repo and $arch
-  printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$ARCHIVE_DATE" > "$1"
+  printf 'Server = %s/arch/%s/$repo/os/$arch\nServer = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' \
+    "$STATIC_URL" "$ARCHIVE_DATE" "$ARCHIVE_DATE" > "$1"
   cat >> "$1" <<'MIRRORS'
 Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch
 MIRRORS
 }
 
-# Avoid mirror.archlinuxarm.org: per-request Geo-IP redirects can mix a
-# fresh package database with a stale backend mirror (404). Direct mirrors
-# keep database and package downloads on the same server, with failover.
+# aarch64: write_alarm_mirrorlist <file> [build id]. With a build id, our copy
+# of the Arch Linux ARM packages that build used comes first (Arch Linux ARM
+# has no archive). Avoid mirror.archlinuxarm.org: per-request Geo-IP
+# redirects can mix a fresh package database with a stale backend mirror
+# (404). Direct mirrors keep database and package downloads on the same
+# server, with failover.
 write_alarm_mirrorlist() {
-  cat > "$1" <<'MIRRORS'
+  : > "$1"
+  if [[ -n ${2:-} ]]; then
+    # shellcheck disable=SC2016 # pacman expands $arch and $repo
+    printf 'Server = %s/arch/alarm/%s/$arch/$repo\n' "$STATIC_URL" "$2" > "$1"
+  fi
+  cat >> "$1" <<'MIRRORS'
 Server = http://fl.us.mirror.archlinuxarm.org/$arch/$repo
 Server = http://ca.us.mirror.archlinuxarm.org/$arch/$repo
 Server = http://nj.us.mirror.archlinuxarm.org/$arch/$repo
@@ -158,6 +177,66 @@ build_packages() {
   intent_version=$(sed -n 's/^pkgver=//p' "$SRC/packages/intent-appimage/PKGBUILD")
   printf 'ARCHIVE_DATE=%s\nBUILD_ID=%s\nINTENT_VERSION=%s\n' \
     "$ARCHIVE_DATE" "$BUILD_ID" "$intent_version" > "$OUT/channel.env"
+}
+
+# The Arch packages an install downloads, for CI to copy to static.intentapp.dev:
+# the Intent OS packages and every hardware selection the installer can make
+# (each resolved alone, since some conflict), resolved against the pinned
+# snapshot with an empty package database.
+#   x86_64:  out/arch/downloads.txt ("<repo> <file>" lines); CI fetches the
+#            files from archive.archlinux.org, which keeps them.
+#   aarch64: out/alarm/<repo>/ with the databases, the list, and (with
+#            ALARM_SNAPSHOT=1) the package files: the Arch Linux ARM mirrors
+#            drop old packages, so they are saved now.
+snapshot_downloads() {
+  log "Listing the Arch packages an install downloads"
+  local tmp=$WORK/snapshot conf repos out set
+  rm -rf "$tmp" && mkdir -p "$tmp/db" "$tmp/cache"
+  if [[ $ARCH == aarch64 ]]; then
+    repos=(core extra alarm) out=$OUT/alarm
+    write_alarm_mirrorlist "$tmp/mirrorlist"
+  else
+    repos=(core extra) out=$OUT/arch
+    # shellcheck disable=SC2016 # pacman expands $repo and $arch
+    printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$ARCHIVE_DATE" > "$tmp/mirrorlist"
+  fi
+  conf=$tmp/pacman.conf
+  printf '[options]\nArchitecture = %s\nSigLevel = Never\nDBPath = %s\nCacheDir = %s\n\n[intent-os]\nServer = file://%s\n' \
+    "$ARCH" "$tmp/db" "$tmp/cache" "$OUT/repo" > "$conf"
+  local r
+  for r in "${repos[@]}"; do printf '\n[%s]\nInclude = %s\n' "$r" "$tmp/mirrorlist" >> "$conf"; done
+  local try
+  for try in 1 2 3; do pacman --config "$conf" -Sy >/dev/null && break; (( try < 3 )) || exit 1; sleep 10; done
+  local sets=("intent-os-base intent-os-session intent-os-update intent-os-bootstrap")
+  if [[ $ARCH == aarch64 ]]; then
+    sets[0]+=" linux-aarch64 archlinuxarm-keyring"
+  else
+    sets[0]+=" linux archlinux-keyring"
+    local quirks
+    quirks=$(sed -n 's/^packages *= *//p' "$QUIRKS_DIR"/*.conf | tr '\n' ' ')
+    # hardware_packages in the installer, plus the board quirks' packages.
+    sets+=(intent-os-hw-mac intent-os-hw-macbookair6 intent-os-hw-t2 "broadcom-wl-dkms linux-headers"
+      "facetimehd-dkms linux-headers" libva-intel-driver "$quirks")
+  fi
+  rm -rf "$out" && mkdir -p "$out"
+  for set in "${sets[@]}"; do
+    # shellcheck disable=SC2086 # a set is a space-separated package list
+    pacman --config "$conf" -Sp --noconfirm --print-format '%r %f' ${sets[0]} $set
+  done | awk '$1 != "intent-os"' | sort -u > "$out/downloads.txt"
+  log "$(wc -l < "$out/downloads.txt") Arch packages"
+  [[ $ARCH == aarch64 ]] || return 0
+  for r in "${repos[@]}"; do
+    mkdir -p "$out/$r"
+    cp "$tmp/db/sync/$r.db" "$out/$r/$r.db"
+  done
+  [[ ${ALARM_SNAPSHOT:-} == 1 ]] || return 0
+  log "Saving the Arch Linux ARM packages"
+  # pacman -Sw downloads with mirror failover and checks each package.
+  # shellcheck disable=SC2046
+  pacman --config "$conf" -Sw --noconfirm \
+    $(sed -E 's|^([^ ]+) (.*)-[^-]+-[^-]+-[^-]+$|\1/\2|' "$out/downloads.txt") >/dev/null
+  local repo file
+  while read -r repo file; do mv "$tmp/cache/$file" "$out/$repo/$file"; done < "$out/downloads.txt"
 }
 
 
@@ -361,7 +440,7 @@ GRUB
     intent_siglevel="Required DatabaseRequired"
   fi
   if [[ $ARCH == aarch64 ]]; then
-    write_alarm_mirrorlist "$etc/mirrorlist"
+    write_alarm_mirrorlist "$etc/mirrorlist" "$BUILD_ID"
     distro_repos=$'[core]\nInclude = /etc/intent-os/mirrorlist\n\n[extra]\nInclude = /etc/intent-os/mirrorlist\n\n[alarm]\nInclude = /etc/intent-os/mirrorlist'
   else
     write_mirrorlist "$etc/mirrorlist"
@@ -375,7 +454,7 @@ ParallelDownloads = 5
 
 [intent-os]
 SigLevel = $intent_siglevel
-Server = https://github.com/intent-hq/intent-os/releases/download/repo-\$arch
+$INTENT_OS_SERVERS
 
 $distro_repos
 CONF
@@ -430,20 +509,22 @@ ParallelDownloads = 5
 
 [intent-os]
 SigLevel = $intent_siglevel
-Server = https://github.com/intent-hq/intent-os/releases/download/repo-\$arch
+$INTENT_OS_SERVERS
 
 [asahi-alarm]
 Server = $ASAHI_SERVER
 
 [core]
-Include = /etc/pacman.d/mirrorlist
+Include = /etc/intent-os/mirrorlist
 
 [extra]
-Include = /etc/pacman.d/mirrorlist
+Include = /etc/intent-os/mirrorlist
 
 [alarm]
-Include = /etc/pacman.d/mirrorlist
+Include = /etc/intent-os/mirrorlist
 CONF
+  # The installer copies this mirrorlist into the image.
+  write_alarm_mirrorlist "$etc/mirrorlist" "$BUILD_ID"
 
   local dir=$WORK/asahi esp_dev root_dev name="intent-os-$BUILD_ID-apple-silicon"
   rm -rf "$dir" && mkdir -p "$dir/pkg/esp" "$OUT/asahi"
@@ -472,7 +553,7 @@ CONF
       "default_os_name": "Intent OS",
       "boot_object": "m1n1.bin",
       "next_object": "m1n1/boot.bin",
-      "package": "https://github.com/intent-hq/intent-os/releases/download/iso-$BUILD_ID/$name.zip",
+      "package": "$STATIC_URL/os/iso/$BUILD_ID/$name.zip",
       "supported_fw": $ASAHI_SUPPORTED_FW,
       "extras": {},
       "partitions": [
@@ -505,10 +586,10 @@ JSON
 
 prepare
 case ${1:-all} in
-  packages) build_packages ;;
+  packages) build_packages; snapshot_downloads ;;
   iso) build_iso ;;
   asahi) build_asahi_image ;;
-  all) build_packages; build_iso ;;
+  all) build_packages; snapshot_downloads; build_iso ;;
   *) echo "usage: $0 packages|iso|asahi|all" >&2; exit 2 ;;
 esac
 [[ -n ${HOST_UID:-} ]] && chown -R "$HOST_UID" "$OUT"

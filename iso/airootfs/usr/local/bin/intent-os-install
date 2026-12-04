@@ -373,7 +373,9 @@ install_packages() {
   conf=$(mktemp)
   cp "$INSTALL_CONF" "$conf"
   if [[ -n $REPO ]]; then
-    sed -i "s|^Server = https://github.com/intent-hq/intent-os/.*|Server = $REPO|" "$conf"
+    # The test repo replaces both intent-os servers (static.intentapp.dev, GitHub).
+    sed -i -e "s|^Server = https://static.intentapp.dev/os/repo/.*|Server = $REPO|" \
+      -e '\|^Server = https://github.com/intent-hq/intent-os/|d' "$conf"
     [[ $REPO == file://* ]] && sed -i 's|^SigLevel = Required DatabaseRequired$|SigLevel = Optional TrustAll|' "$conf"
   fi
   # pacstrap -c reads CacheDir from the config instead of the new root's cache.
@@ -396,6 +398,14 @@ install_packages() {
     packages=(intent-os-bootstrap)
     if [[ $ARCH == aarch64 ]]; then packages+=(linux-aarch64 archlinuxarm-keyring); else packages+=(linux); fi
     hw=""
+  fi
+  # Unattended runs (the boot test) log which host serves the Arch packages:
+  # static.intentapp.dev answers 200 once CI published this snapshot.
+  if (( AUTO )); then
+    local server code
+    server=$(pacman-conf --config "$conf" --repo core Server | head -n1)
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$server/core.db" || true)
+    echo "INTENT_OS_MIRROR core $server $code"
   fi
   # Mirrors stall now and then. Finished downloads stay in the package
   # cache, so each retry fetches only what is still missing.
@@ -447,11 +457,12 @@ configure_pacman() {
       > "$MNT/etc/pacman.d/mirrorlist.asahi-alarm"
     sed -i '/^\[core\]/i [asahi-alarm]\nInclude = /etc/pacman.d/mirrorlist.asahi-alarm\n' "$conf"
   fi
-  # x86_64 follows the tested Arch Linux Archive snapshot, with current
-  # mirrors as fallback; aarch64 keeps the direct Arch Linux ARM mirrors.
+  # x86_64 follows the tested Arch snapshot (static.intentapp.dev, then
+  # archive.archlinux.org), with current mirrors as fallback; aarch64 uses
+  # the Arch Linux ARM packages its build used, then the direct mirrors.
   if [[ -f /etc/intent-os/mirrorlist ]]; then
     install -Dm644 /etc/intent-os/mirrorlist "$MNT/etc/pacman.d/intent-os-mirrorlist"
-    sed -i 's|^Include = /etc/pacman.d/mirrorlist|Include = /etc/pacman.d/intent-os-mirrorlist|' "$conf"
+    sed -i 's|^Include = /etc/pacman.d/mirrorlist$|Include = /etc/pacman.d/intent-os-mirrorlist|' "$conf"
   fi
   if (( BOOTSTRAP )) && [[ ! -f /etc/intent-os/intent-os.gpg ]]; then
     # Unsigned local build: first boot still needs the intent-os repo.
@@ -459,6 +470,7 @@ configure_pacman() {
 
 [intent-os]
 SigLevel = Optional TrustAll
+Server = https://static.intentapp.dev/os/repo/$arch
 Server = https://github.com/intent-hq/intent-os/releases/download/repo-$arch
 EOF
   elif [[ -f /etc/intent-os/intent-os.gpg ]]; then
@@ -468,6 +480,7 @@ EOF
 
 [intent-os]
 SigLevel = Required DatabaseRequired
+Server = https://static.intentapp.dev/os/repo/$arch
 Server = https://github.com/intent-hq/intent-os/releases/download/repo-$arch
 EOF
   else
@@ -477,6 +490,7 @@ EOF
 # a signing key, so only Arch packages update automatically.
 #[intent-os]
 #SigLevel = Required DatabaseRequired
+#Server = https://static.intentapp.dev/os/repo/$arch
 #Server = https://github.com/intent-hq/intent-os/releases/download/repo-$arch
 EOF
   fi

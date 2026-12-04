@@ -103,6 +103,7 @@ jobs:
             out/repo
             out/keyring
             out/channel.env
+            out/arch
           if-no-files-found: error
           compression-level: 0
 
@@ -151,6 +152,8 @@ jobs:
       - name: Build arm64 packages and rebuild the installer when needed
         env:
           INTENT_OS_SIGNING_KEY: ${{ secrets.INTENT_OS_SIGNING_KEY }}
+          # main publishes the Arch Linux ARM packages this build used.
+          ALARM_SNAPSHOT: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
         run: make ${{ needs.ids.outputs.installer_tag != '' && 'packages-arm64' || 'image-arm64' }} ARCHIVE_DATE='${{ needs.ids.outputs.archive_date }}' BUILD_ID='${{ needs.ids.outputs.build_id }}'
       - name: Build the Apple silicon (Asahi) image
         if: needs.ids.outputs.installer_tag == ''
@@ -164,6 +167,7 @@ jobs:
             out/iso
             out/repo
             out/asahi
+            out/alarm
           if-no-files-found: error
           compression-level: 0
 
@@ -225,6 +229,11 @@ jobs:
     needs: [ids, build, smoke, build-arm64, sway-apps]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      # GitHub OIDC for the static.intentapp.dev upload role (main only).
+      id-token: write
     env:
       GH_TOKEN: ${{ github.token }}
       BUILD_ID: ${{ needs.ids.outputs.build_id }}
@@ -243,11 +252,17 @@ jobs:
         if: needs.ids.outputs.installer_tag == ''
         run: |
           cat out/iso/SHA256SUMS out-arm64/iso/SHA256SUMS out-arm64/asahi/SHA256SUMS.apple-silicon > SHA256SUMS
+          # installer_data.json names the image on static.intentapp.dev; the
+          # GitHub copy names the GitHub copy, so each host works alone.
+          mkdir -p github
+          sed "s|${{ vars.STATIC_URL }}/os/iso/$BUILD_ID/|https://github.com/$GITHUB_REPOSITORY/releases/download/iso-$BUILD_ID/|" \
+            out-arm64/asahi/installer_data.json > github/installer_data.json
+          grep -q "releases/download/iso-$BUILD_ID/" github/installer_data.json
           # Tag the built commit: without --target the tag lands on main's tip,
           # which may already be a later push, and the next build then reuses
           # this installer for changes it does not contain.
           gh release create "iso-$BUILD_ID" --target "$GITHUB_SHA" out/iso/*.iso out-arm64/iso/*.iso SHA256SUMS \
-            out-arm64/asahi/*.zip out-arm64/asahi/installer_data.json out-arm64/asahi/install-apple-silicon.sh \
+            out-arm64/asahi/*.zip github/installer_data.json out-arm64/asahi/install-apple-silicon.sh \
             --title "Intent OS $BUILD_ID" \
             --notes "Netinstall ISOs for x86_64 and aarch64 (UEFI PCs, Intel Macs including T2, and VMs such as UTM on Apple silicon). Apple silicon Macs (M1, M2, untested): run install-apple-silicon.sh from macOS. Arch snapshot $ARCHIVE_DATE (x86_64). $(grep INTENT_VERSION out/channel.env)"
       - name: Publish package repos
@@ -284,3 +299,16 @@ jobs:
           gh release view channel >/dev/null 2>&1 || \
             gh release create channel --title "Intent OS update channel" --notes "Newest package build that passed the boot test." --latest=false
           gh release upload channel out/channel.env --clobber
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_STATIC_ROLE_ARN }}
+          aws-region: us-west-2
+      # Every download comes from static.intentapp.dev first; the GitHub
+      # releases above stay as the fallback.
+      - name: Publish to static.intentapp.dev
+        env:
+          STATIC_BUCKET: ${{ vars.STATIC_BUCKET }}
+          STATIC_DISTRIBUTION_ID: ${{ vars.STATIC_DISTRIBUTION_ID }}
+          STATIC_URL: ${{ vars.STATIC_URL }}
+          PUBLISH_ISO: ${{ needs.ids.outputs.installer_tag == '' && '1' || '0' }}
+        run: build/publish-static.sh out out-arm64

@@ -19,7 +19,7 @@ ALARM_ROOTFS ?= http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
 DOCKER_ARM = docker run --rm --privileged --platform linux/arm64 \
 	-v "$(CURDIR)":/src -v /dev:/dev -w /src \
 	-e ARCHIVE_DATE="$(ARCHIVE_DATE)" -e BUILD_ID="$(BUILD_ID)" \
-	-e INTENT_OS_SIGNING_KEY -e HOST_UID="$(shell id -u)" \
+	-e INTENT_OS_SIGNING_KEY -e ALARM_SNAPSHOT -e HOST_UID="$(shell id -u)" \
 	$(ALARM_IMAGE) bash build/in-container.sh
 
 .PHONY: packages packages-arm64 image smoke lint clean alarm-image image-arm64 image-asahi smoke-arm64 \
