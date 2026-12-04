@@ -27,14 +27,28 @@ JOBS=16
 log() { printf '\n==> %s\n' "$*"; }
 warn() { echo "::warning::$*"; }
 
+# pacman sends "+" in a file name as is, and S3 reads a "+" in a URL path as
+# a space. So a key with "+" (glibc-2.44+r78+...) also gets a copy whose
+# name has spaces there, which is the key such a request finds.
+#   plus_alias <key> <cache-control>
+plus_alias() {
+  [[ $1 == *+* ]] || return 0
+  aws s3 cp --only-show-errors --metadata-directive REPLACE --cache-control "$2" \
+    "$S3/$1" "$S3/${1//+/ }"
+}
+
 # put <file> <key> <cache-control>
-put() { aws s3 cp --only-show-errors --cache-control "$3" "$1" "$S3/$2"; }
+put() {
+  aws s3 cp --only-show-errors --cache-control "$3" "$1" "$S3/$2"
+  plus_alias "$2" "$3"
+}
 
 # copy <from key> <to key>: a server-side copy, so unchanged packages are not
 # downloaded again for each snapshot.
 copy() {
   aws s3 cp --only-show-errors --metadata-directive REPLACE --cache-control "$IMMUTABLE" \
     "$S3/$1" "$S3/$2"
+  plus_alias "$2" "$IMMUTABLE"
 }
 
 # keys <prefix>: every key under the prefix.
@@ -90,6 +104,10 @@ snapshot() {
         "$([[ $url == - ]] && echo - || echo "$url/$repo/os/x86_64/$f")"
     done
   done < "$list" | xargs -r -d '\n' -n 5 -P "$JOBS" "$0" snapshot-file
+  # Keys with "+" published before their space-named copies existed.
+  { grep -F '+' "$existing" || true; } | while read -r key; do
+    grep -qxF "${key//+/ }" "$existing" || plus_alias "$key" "$IMMUTABLE"
+  done
   local tmp
   tmp=$(mktemp)
   # Every repo the devices use, even one no install downloads from.
@@ -134,6 +152,9 @@ repo() {
     printf '%s\n%s\n' "$f" "$S3/$prefix/$name" >> "$uploads"
   done
   xargs -r -d '\n' -n 2 -P "$JOBS" aws s3 cp --only-show-errors --cache-control "$IMMUTABLE" < "$uploads"
+  for f in "$dir"/*+*; do
+    [[ -e $f ]] && plus_alias "$prefix/${f##*/}" "$IMMUTABLE"
+  done
   rm -f "$uploads"
   if (( ${#overwritten[@]} )); then
     # The databases must not name new bytes that CloudFront still caches old.
@@ -146,7 +167,8 @@ repo() {
   for f in "$dir"/intent-os.db* "$dir"/intent-os.files*; do
     put "$f" "$prefix/${f##*/}" "$MUTABLE"
   done
-  { ls "$dir"; if [[ -s $prev ]]; then db_files "$prev"; fi; } | sed "s|^|$prefix/|" | sort -u > "$keep"
+  { ls "$dir"; if [[ -s $prev ]]; then db_files "$prev"; fi; } | sed "s|^|$prefix/|" |
+    awk '{ print; if (index($0, "+")) { gsub(/\+/, " "); print } }' | sort -u > "$keep"
   { grep -vxF -f "$keep" "$existing" || true; } | while read -r key; do
     aws s3 rm --only-show-errors "$S3/$key"
   done
