@@ -162,7 +162,12 @@ repo() {
     local id
     id=$(aws cloudfront create-invalidation --distribution-id "$STATIC_DISTRIBUTION_ID" \
       --paths "${overwritten[@]}" --query Invalidation.Id --output text)
-    aws cloudfront wait invalidation-completed --distribution-id "$STATIC_DISTRIBUTION_ID" --id "$id"
+    # Reading the status needs cloudfront:GetInvalidation; without it, wait
+    # as long as an invalidation usually takes.
+    if ! aws cloudfront wait invalidation-completed --distribution-id "$STATIC_DISTRIBUTION_ID" --id "$id" 2>/dev/null; then
+      warn "could not read invalidation $id; waiting 5 minutes instead"
+      sleep 300
+    fi
   fi
   for f in "$dir"/intent-os.db* "$dir"/intent-os.files*; do
     put "$f" "$prefix/${f##*/}" "$MUTABLE"
