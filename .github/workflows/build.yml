@@ -160,6 +160,10 @@ jobs:
         env:
           INTENT_OS_SIGNING_KEY: ${{ secrets.INTENT_OS_SIGNING_KEY }}
         run: make image-asahi ARCHIVE_DATE='${{ needs.ids.outputs.archive_date }}' BUILD_ID='${{ needs.ids.outputs.build_id }}'
+      # Artifact paths cannot contain ":", which packages with an epoch
+      # (grub-2:2.16-1) have: ship the Arch Linux ARM snapshot as one tar.
+      - name: Pack the Arch Linux ARM snapshot
+        run: tar -cf out/alarm.tar -C out alarm
       - uses: actions/upload-artifact@v4
         with:
           name: image-arm64
@@ -167,7 +171,7 @@ jobs:
             out/iso
             out/repo
             out/asahi
-            out/alarm
+            out/alarm.tar
           if-no-files-found: error
           compression-level: 0
 
@@ -311,4 +315,6 @@ jobs:
           STATIC_DISTRIBUTION_ID: ${{ vars.STATIC_DISTRIBUTION_ID }}
           STATIC_URL: ${{ vars.STATIC_URL }}
           PUBLISH_ISO: ${{ needs.ids.outputs.installer_tag == '' && '1' || '0' }}
-        run: build/publish-static.sh out out-arm64
+        run: |
+          tar -xf out-arm64/alarm.tar -C out-arm64
+          build/publish-static.sh out out-arm64
