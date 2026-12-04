@@ -462,7 +462,7 @@ configure_pacman() {
   # the Arch Linux ARM packages its build used, then the direct mirrors.
   if [[ -f /etc/intent-os/mirrorlist ]]; then
     install -Dm644 /etc/intent-os/mirrorlist "$MNT/etc/pacman.d/intent-os-mirrorlist"
-    sed -i 's|^Include = /etc/pacman.d/mirrorlist|Include = /etc/pacman.d/intent-os-mirrorlist|' "$conf"
+    sed -i 's|^Include = /etc/pacman.d/mirrorlist$|Include = /etc/pacman.d/intent-os-mirrorlist|' "$conf"
   fi
   if (( BOOTSTRAP )) && [[ ! -f /etc/intent-os/intent-os.gpg ]]; then
     # Unsigned local build: first boot still needs the intent-os repo.
