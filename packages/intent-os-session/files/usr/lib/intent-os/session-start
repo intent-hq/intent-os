@@ -4,10 +4,10 @@ vars="XDG_SESSION_ID WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_TY
 systemctl --user import-environment $vars
 # shellcheck disable=SC2086
 dbus-update-activation-environment --systemd $vars
-# Turn each built-in panel by the kernel's panel orientation (a sideways
-# panel, such as the Chuwi MiniBook X's). sway does this by itself today;
-# tablet mode goes back to this transform.
-systemctl --user -q is-active intent-os-autorotate.service || /usr/lib/intent-os/rotate panel || true
+# sway turns each built-in panel by the kernel's panel orientation (a sideways
+# panel, such as the Chuwi MiniBook X's). Remember that transform: laptop mode
+# goes back to it, and tablet mode rotates on top of it.
+systemctl --user -q is-active intent-os-autorotate.service || /usr/lib/intent-os/rotate save || true
 # sway maps only platform touchscreens to the built-in screen. Map USB ones
 # too, so touch follows the screen's rotation.
 builtin=$(swaymsg -t get_outputs | jq -r '[.[].name | select(test("^(eDP|LVDS|DSI)-"))] | if length == 1 then .[0] else empty end')
