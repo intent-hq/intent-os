@@ -243,7 +243,10 @@ jobs:
         if: needs.ids.outputs.installer_tag == ''
         run: |
           cat out/iso/SHA256SUMS out-arm64/iso/SHA256SUMS out-arm64/asahi/SHA256SUMS.apple-silicon > SHA256SUMS
-          gh release create "iso-$BUILD_ID" out/iso/*.iso out-arm64/iso/*.iso SHA256SUMS \
+          # Tag the built commit: without --target the tag lands on main's tip,
+          # which may already be a later push, and the next build then reuses
+          # this installer for changes it does not contain.
+          gh release create "iso-$BUILD_ID" --target "$GITHUB_SHA" out/iso/*.iso out-arm64/iso/*.iso SHA256SUMS \
             out-arm64/asahi/*.zip out-arm64/asahi/installer_data.json out-arm64/asahi/install-apple-silicon.sh \
             --title "Intent OS $BUILD_ID" \
             --notes "Netinstall ISOs for x86_64 and aarch64 (UEFI PCs, Intel Macs including T2, and VMs such as UTM on Apple silicon). Apple silicon Macs (M1, M2, untested): run install-apple-silicon.sh from macOS. Arch snapshot $ARCHIVE_DATE (x86_64). $(grep INTENT_VERSION out/channel.env)"
