@@ -1,0 +1,241 @@
+#!/bin/bash
+# Board quirks: entries in /usr/share/intent-os/quirks.d/*.conf, matched on the
+# machine's DMI strings. Hardware support is chosen by chip everywhere else;
+# these entries are only for what a chip cannot tell (a sideways panel, an
+# accelerometer the firmware does not list).
+#
+#   quirks match           names of the entries that match this machine
+#   quirks get KEY         values of KEY from the matching entries, one per line
+#   quirks kernel-args     kernel arguments on one line (installer, grub-mkconfig)
+#   quirks packages        extra packages on one line (installer)
+#   quirks grub            GRUB script that sets intent_os_hw_args (live ISO menu)
+#   quirks modprobe-conf   module options as modprobe.d lines
+#   quirks write-modprobe  write them to /etc/modprobe.d (prints "changed")
+#   quirks apply           at boot: module options, i2c devices
+#   quirks i2c-added BUS   udev, for each new i2c bus: its i2c devices
+#   quirks iio-added NAME  udev, for each new iio device: labels, hinge helper
+#   quirks pacman-hook     after a quirks update: initramfs, grub.cfg
+#
+# Tests point INTENT_OS_QUIRKS_DIR, INTENT_OS_DMI_DIR, INTENT_OS_SYSFS and
+# INTENT_OS_RUN_DIR at fake data.
+set -euo pipefail
+
+QUIRKS_DIR=${INTENT_OS_QUIRKS_DIR:-/usr/share/intent-os/quirks.d}
+DMI_DIR=${INTENT_OS_DMI_DIR:-/sys/class/dmi/id}
+SYS=${INTENT_OS_SYSFS:-/sys}
+RUN_DIR=${INTENT_OS_RUN_DIR:-/run/intent-os}
+MODPROBE_CONF=${INTENT_OS_MODPROBE_CONF:-/etc/modprobe.d/intent-os-quirks.conf}
+
+# DMI fields an entry can match (match_<field> = extended regex), with the
+# SMBIOS type and offset GRUB reads for each.
+declare -A SMBIOS=(
+  [sys_vendor]="--type 1 --get-string 4"
+  [product_name]="--type 1 --get-string 5"
+  [product_version]="--type 1 --get-string 6"
+  [board_vendor]="--type 2 --get-string 4"
+  [board_name]="--type 2 --get-string 5"
+  [chassis_type]="--type 3 --get-byte 5"
+)
+
+# Every entry as "name<TAB>key<TAB>value" lines, files in name order.
+entries() {
+  local f
+  for f in "$QUIRKS_DIR"/*.conf; do
+    [[ -e $f ]] || continue
+    awk '
+      { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+      /^(#|$)/ { next }
+      /^\[[A-Za-z0-9._-]+\]$/ { name = substr($0, 2, length($0) - 2); next }
+      name != "" && /^[a-z0-9_]+[ \t]*=/ {
+        key = $0; sub(/[ \t]*=.*/, "", key)
+        value = $0; sub(/^[^=]*=[ \t]*/, "", value)
+        print name "\t" key "\t" value
+      }' "$f"
+  done
+}
+
+dmi() {
+  local v=""
+  [[ -r $DMI_DIR/$1 ]] && v=$(<"$DMI_DIR/$1")
+  printf '%s' "$v"
+}
+
+# Names of matching entries, in file order. An entry with no match_ key never
+# matches; every match_ key of an entry must match.
+match() {
+  local name key value field order=()
+  local -A ok=()
+  while IFS=$'\t' read -r name key value; do
+    [[ -n ${ok[$name]+x} ]] || { order+=("$name"); ok[$name]=none; }
+    [[ $key == match_* ]] || continue
+    field=${key#match_}
+    if [[ -n ${SMBIOS[$field]:-} ]] && [[ $(dmi "$field") =~ $value ]]; then
+      [[ ${ok[$name]} == none ]] && ok[$name]=yes
+    else
+      ok[$name]=no
+    fi
+  done < <(entries)
+  for name in "${order[@]}"; do
+    [[ ${ok[$name]} == yes ]] && echo "$name"
+  done
+  return 0
+}
+
+get() {
+  local want=$1 names name key value
+  names=" $(match | paste -sd' ') "
+  while IFS=$'\t' read -r name key value; do
+    [[ $key == "$want" && $names == *" $name "* ]] && echo "$value"
+  done < <(entries)
+  return 0
+}
+
+# GRUB script for the live ISO: appends each entry's kernel_args to
+# intent_os_hw_args when the SMBIOS strings match (GRUB regexp is POSIX ERE).
+grub() {
+  local name key value
+  local -A args=() matches=()
+  local order=()
+  while IFS=$'\t' read -r name key value; do
+    [[ -n ${args[$name]+x} ]] || { order+=("$name"); args[$name]=""; matches[$name]=""; }
+    case $key in
+      kernel_args) args[$name]+="${args[$name]:+ }$value" ;;
+      match_*) matches[$name]+="${key#match_}"$'\t'"$value"$'\n' ;;
+    esac
+  done < <(entries)
+  echo "insmod smbios"
+  echo "insmod regexp"
+  echo 'set intent_os_hw_args=""'
+  local field re depth
+  for name in "${order[@]}"; do
+    [[ -n ${args[$name]} && -n ${matches[$name]} ]] || continue
+    [[ ${args[$name]} != *[\"\'\$\\]* ]] || { echo "quirks: $name: kernel_args has quotes or \$" >&2; return 1; }
+    echo "# $name"
+    depth=0
+    while IFS=$'\t' read -r field re; do
+      [[ -n $field ]] || continue
+      [[ -n ${SMBIOS[$field]:-} ]] || { echo "quirks: $name: unknown field $field" >&2; return 1; }
+      [[ $re != *\'* ]] || { echo "quirks: $name: match_$field has a single quote" >&2; return 1; }
+      echo "if smbios ${SMBIOS[$field]} --set intent_os_dmi; then"
+      echo "if regexp '$re' \"\$intent_os_dmi\"; then"
+      depth=$((depth + 2))
+    done <<<"${matches[$name]}"
+    echo "set intent_os_hw_args=\"\$intent_os_hw_args ${args[$name]}\""
+    for ((; depth > 0; depth--)); do echo "fi"; done
+  done
+}
+
+modprobe_conf() {
+  local line
+  while read -r line; do
+    [[ -n $line ]] && echo "options $line"
+  done < <(get module_options)
+  return 0
+}
+
+# Writes the module options file when it changed. Prints "changed" then.
+write_modprobe() {
+  local options want have=""
+  options=$(modprobe_conf)
+  want=$(printf '# Written by /usr/lib/intent-os/quirks from quirks.d. Do not edit.\n%s' "$options")
+  [[ -r $MODPROBE_CONF ]] && have=$(<"$MODPROBE_CONF")
+  if [[ -z $options ]]; then
+    [[ -e $MODPROBE_CONF ]] || return 0
+    rm -f "$MODPROBE_CONF"
+  else
+    [[ $want != "$have" ]] || return 0
+    mkdir -p "$(dirname "$MODPROBE_CONF")"
+    printf '%s\n' "$want" > "$MODPROBE_CONF.new"
+    mv "$MODPROBE_CONF.new" "$MODPROBE_CONF"
+  fi
+  echo changed
+}
+
+# i2c client name for bus i2c-N and address 0xAB: N-00ab.
+i2c_client() {
+  printf '%s-%04x' "${1#i2c-}" "$(($2))"
+}
+
+# i2c_device = <bus> <chip> <address> [iio label]. $1: only on this bus.
+add_i2c_devices() {
+  local only=${1:-} bus chip addr label client
+  while read -r bus chip addr label; do
+    [[ -z $only || $bus == "$only" ]] || continue
+    [[ $bus =~ ^i2c-[0-9]+$ && $chip =~ ^[a-z0-9_-]+$ && $addr =~ ^0x[0-9a-fA-F]{1,2}$ ]] ||
+      { echo "quirks: bad i2c_device: $bus $chip $addr" >&2; continue; }
+    client=$(i2c_client "$bus" "$addr")
+    [[ -e $SYS/bus/i2c/devices/$client ]] && continue
+    if [[ -w $SYS/bus/i2c/devices/$bus/new_device ]]; then
+      echo "$chip $addr" > "$SYS/bus/i2c/devices/$bus/new_device" ||
+        echo "quirks: could not add $chip at $addr on $bus" >&2
+    else
+      echo "quirks: no $bus for $chip at $addr" >&2
+    fi
+  done < <(get i2c_device)
+  return 0
+}
+
+# The label the quirks give the device whose parent is client $1, if any.
+quirk_label() {
+  local client=$1 bus chip addr label dev
+  while read -r bus chip addr label; do
+    [[ -n $label && $(i2c_client "$bus" "$addr") == "$client" ]] && { echo "$label"; return; }
+  done < <(get i2c_device)
+  while read -r dev label; do
+    [[ $dev == "$client" ]] && { echo "$label"; return; }
+  done < <(get iio_label)
+  return 0
+}
+
+# udev: a new iio device. Name it under $RUN_DIR/iio/<label> when the quirks
+# give it a label, and start the hinge helper for a display or base accelerometer.
+iio_added() {
+  local name=$1 dev parent label
+  dev=$SYS/bus/iio/devices/$name
+  [[ -e $dev ]] || return 0
+  label=""
+  [[ -r $dev/label ]] && label=$(<"$dev/label")
+  if [[ -z $label ]]; then
+    parent=$(basename "$(readlink -f "$dev/..")")
+    label=$(quirk_label "$parent")
+    [[ -n $label ]] || return 0
+    mkdir -p "$RUN_DIR/iio"
+    ln -sfn "$dev" "$RUN_DIR/iio/$label"
+  fi
+  case $label in
+    accel-display|accel-base)
+      [[ -n ${INTENT_OS_SYSFS:-} ]] || systemctl --no-block start intent-os-hinge.service || true ;;
+  esac
+}
+
+# pacman hook: a new quirks table. Rebuild the initramfs when the module
+# options changed, and grub.cfg when the kernel arguments changed (only on
+# systems whose /etc/default/grub reads the quirks; the installer adds that).
+pacman_hook() {
+  if [[ $(write_modprobe) == changed ]] && command -v mkinitcpio >/dev/null && compgen -G '/boot/vmlinuz-*' >/dev/null; then
+    mkinitcpio -P
+  fi
+  local state=/var/lib/intent-os/quirks-kernel-args args
+  args=$(get kernel_args | paste -sd' ')
+  [[ -r $state && $(<"$state") == "$args" ]] && return 0
+  mkdir -p "$(dirname "$state")"
+  printf '%s\n' "$args" > "$state"
+  if grep -q 'intent-os/quirks' /etc/default/grub 2>/dev/null && [[ -f /boot/grub/grub.cfg ]]; then
+    grub-mkconfig -o /boot/grub/grub.cfg
+  fi
+}
+
+case ${1:-} in
+  match) match ;;
+  get) [[ -n ${2:-} ]] || { echo "usage: $0 get KEY" >&2; exit 2; }; get "$2" ;;
+  kernel-args) get kernel_args | paste -sd' ' ;;
+  packages) get packages | tr ' ' '\n' | awk 'NF && !seen[$0]++' | paste -sd' ' ;;
+  grub) grub ;;
+  modprobe-conf) modprobe_conf ;;
+  write-modprobe) write_modprobe ;;
+  apply) write_modprobe > /dev/null; add_i2c_devices ;;
+  i2c-added) [[ -n ${2:-} ]] || exit 2; add_i2c_devices "$2" ;;
+  pacman-hook) pacman_hook ;;
+  iio-added) [[ -n ${2:-} ]] || exit 2; iio_added "$2" ;;
+  *) echo "usage: $0 match|get KEY|kernel-args|packages|grub|modprobe-conf|write-modprobe|apply|i2c-added BUS|iio-added NAME|pacman-hook" >&2; exit 2 ;;
+esac

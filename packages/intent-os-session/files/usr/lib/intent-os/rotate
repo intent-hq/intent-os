@@ -1,0 +1,75 @@
+#!/bin/bash
+# Rotation of the built-in screen.
+#   rotate panel    the kernel's "panel orientation" for each built-in panel
+#                   (session start, laptop mode)
+#   rotate follow   follow the accelerometer through iio-sensor-proxy
+#                   (tablet mode: intent-os-autorotate.service)
+# Touch stays mapped to the built-in output (session-start), and sway turns
+# touch input with the output's transform.
+set -euo pipefail
+
+builtin_outputs() {
+  swaymsg -t get_outputs | jq -r '.[].name | select(test("^(eDP|LVDS|DSI)-"))'
+}
+
+# "<connector type>\t<orientation>" for each connected built-in panel whose
+# driver sets the property (from a kernel quirk or video=...:panel_orientation=).
+panel_orientations() {
+  drm_info -j 2>/dev/null | jq -r '
+    .[] | .connectors[]? | select(.status == 1)
+    | ({"7": "LVDS", "14": "eDP", "16": "DSI"})[.type | tostring] as $type | select($type)
+    | .properties["panel orientation"] as $p | select($p)
+    | "\($type)\t\($p.spec[] | select(.value == $p.value) | .name)"'
+}
+
+# sway transforms, as wlroots and Mutter map them.
+panel_transform() {
+  case $1 in
+    "Normal") echo normal ;;
+    "Left Side Up") echo 90 ;;
+    "Upside Down") echo 180 ;;
+    "Right Side Up") echo 270 ;;
+  esac
+}
+
+sensor_transform() {
+  case $1 in
+    normal) echo normal ;;
+    left-up) echo 90 ;;
+    bottom-up) echo 180 ;;
+    right-up) echo 270 ;;
+  esac
+}
+
+panel() {
+  local outputs type orientation transform matches
+  outputs=$(builtin_outputs)
+  while IFS=$'\t' read -r type orientation; do
+    transform=$(panel_transform "$orientation")
+    # Only when one built-in output has this connector type.
+    matches=$(grep -c "^$type-" <<<"$outputs" || true)
+    [[ -n $transform && $matches == 1 ]] || continue
+    swaymsg -q output "$(grep "^$type-" <<<"$outputs")" transform "$transform"
+  done < <(panel_orientations)
+}
+
+follow() {
+  local outputs line orientation transform
+  outputs=$(builtin_outputs)
+  [[ -n $outputs && $(wc -l <<<"$outputs") == 1 ]] || exit 0
+  stdbuf -oL monitor-sensor --accel | while read -r line; do
+    case $line in
+      *"orientation changed: "*) orientation=${line##*: } ;;
+      *"Has accelerometer (orientation: "*) orientation=${line#*orientation: }; orientation=${orientation%%[,)]*} ;;
+      *) continue ;;
+    esac
+    transform=$(sensor_transform "$orientation")
+    [[ -n $transform ]] && swaymsg -q output "$outputs" transform "$transform"
+  done
+}
+
+case ${1:-} in
+  panel) panel ;;
+  follow) follow ;;
+  *) echo "usage: $0 panel|follow" >&2; exit 2 ;;
+esac

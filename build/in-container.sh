@@ -17,6 +17,8 @@ ARCHISO_REF=v92
 PACKAGES=(intent-appimage intent-os-base intent-os-session intent-os-update intent-os-bootstrap)
 if [[ $ARCH == x86_64 ]]; then
   PACKAGES+=(facetimehd-dkms intent-os-hw-mac intent-os-hw-macbookair6 intent-os-hw-t2)
+  # Chuwi MiniBook X U300 drivers; the board quirk installs them.
+  PACKAGES+=(minibook-lid-wake-dkms minibook-dsi-reinit-dkms)
 else
   PACKAGES+=(intent-os-hw-apple-silicon)
 fi
@@ -34,6 +36,10 @@ ASAHI_SUPPORTED_FW='["12.3", "12.3.1", "13.5", "14.8.3"]'
 # each file is checked against the sha256 in its database.
 T2_REPO=https://mirror.funami.tech/arch-mact2/os/x86_64
 T2_PACKAGES=(linux-t2 linux-t2-headers apple-bcm-firmware-fetcher apple-t2-audio-config t2fanrd tiny-dfr)
+# Board quirks (DMI-matched kernel arguments, packages, devices): the table
+# and its reader, from intent-os-base, also go on the ISO.
+QUIRKS=$SRC/packages/intent-os-base/files/usr/lib/intent-os/quirks
+QUIRKS_DIR=$SRC/packages/intent-os-base/files/usr/share/intent-os/quirks.d
 
 : "${ARCHIVE_DATE:?set ARCHIVE_DATE, for example 2026/11/15}"
 : "${BUILD_ID:?set BUILD_ID}"
@@ -132,8 +138,9 @@ build_packages() {
     cp -r "$SRC/packages/$p" "$WORK/pkgbuild/$p"
     # Each build gets a newer version (0.1.0.<build time>), so installed devices
     # upgrade only the Intent OS packages that pacman sees as new. Repackaged
-    # upstream software (intent-appimage, facetimehd-dkms) keeps its version.
-    [[ $p == intent-appimage || $p == facetimehd-dkms ]] ||
+    # upstream software (intent-appimage, the DKMS drivers) keeps its version:
+    # a DKMS source directory must match its dkms.conf version.
+    [[ $p == intent-appimage || $p == *-dkms ]] ||
       sed -i "s/^pkgver=\(.*\)$/pkgver=\1.${BUILD_ID%%-*}/" "$WORK/pkgbuild/$p/PKGBUILD"
     chown -R builder "$WORK/pkgbuild/$p"
     (cd "$WORK/pkgbuild/$p" &&
@@ -263,6 +270,10 @@ build_iso() {
     "$profile/airootfs/etc/systemd/network" "$profile/airootfs/etc/systemd/networkd.conf.d" \
     "$profile/airootfs/etc/systemd/resolved.conf.d" "$profile/airootfs/etc/ssh"
   cp -a "$SRC/iso/airootfs/." "$profile/airootfs/"
+  # The installer reads the board quirks table to pick packages.
+  install -Dm755 "$QUIRKS" "$profile/airootfs/usr/lib/intent-os/quirks"
+  mkdir -p "$profile/airootfs/usr/share/intent-os"
+  cp -r "$QUIRKS_DIR" "$profile/airootfs/usr/share/intent-os/quirks.d"
   mkdir -p "$profile/airootfs/etc/systemd/system/multi-user.target.wants"
   ln -sf /usr/lib/systemd/system/NetworkManager.service \
     "$profile/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
@@ -304,27 +315,21 @@ GRUB
     # entry) was invisible on Macs. Draw the menu with the graphics terminal.
     sed -i 's/^\(\s*\)terminal_output console$/\1terminal_output gfxterm/' "$profile/grub/grub.cfg"
     grep -q 'terminal_output gfxterm' "$profile/grub/grub.cfg" || { echo "error: GRUB menu is not on gfxterm" >&2; exit 1; }
-    # The Chuwi MiniBook X has a portrait panel mounted sideways. Tell Linux,
-    # so the installer console is upright (keep in sync with intent-os-install).
-    # GRUB variables below are written literally, not expanded by this shell.
-    # shellcheck disable=SC2016
-    sed -i '/^# Set default menu entry/i\
-insmod smbios\
-insmod regexp\
-if smbios --type 1 --get-string 4 --set intent_os_vendor; then\
-if smbios --type 1 --get-string 5 --set intent_os_product; then\
-if regexp "^CHUWI" "$intent_os_vendor"; then\
-if regexp "^MiniBook X *\\$" "$intent_os_product"; then\
-set intent_os_hw_args="video=DSI-1:panel_orientation=right_side_up fbcon=rotate:1"\
-fi\
-fi\
-fi\
-fi\
-' "$profile/grub/grub.cfg"
-    # shellcheck disable=SC2016
+    # Board quirks (intent-os-base's quirks.d) add kernel arguments, such as
+    # the orientation of a sideways panel, so the installer console is upright.
+    # GRUB reads the machine model (SMBIOS) to pick them.
+    local quirks_grub=$WORK/quirks.grub
+    INTENT_OS_QUIRKS_DIR=$QUIRKS_DIR bash "$QUIRKS" grub > "$quirks_grub"
+    awk -v snippet="$quirks_grub" '
+      /^# Set default menu entry/ { while ((getline line < snippet) > 0) print line; done = 1 }
+      { print }
+      END { if (!done) exit 1 }' "$profile/grub/grub.cfg" > "$profile/grub/grub.cfg.new" ||
+      { echo "error: could not add board quirks to the GRUB menu" >&2; exit 1; }
+    mv "$profile/grub/grub.cfg.new" "$profile/grub/grub.cfg"
+    # shellcheck disable=SC2016 # GRUB expands it
     sed -i 's/archisosearchuuid=%ARCHISO_UUID%/& ${intent_os_hw_args}/' "$profile/grub/grub.cfg"
     # shellcheck disable=SC2016
-    if ! grep -q 'set intent_os_hw_args=' "$profile/grub/grub.cfg" \
+    if ! grep -q 'set intent_os_hw_args=""' "$profile/grub/grub.cfg" \
       || ! grep -qF 'archisosearchuuid=%ARCHISO_UUID% ${intent_os_hw_args}' "$profile/grub/grub.cfg"; then
       echo "error: could not add per-model kernel arguments to the GRUB menu" >&2
       exit 1
@@ -343,7 +348,7 @@ fi\
     -e 's|^iso_publisher=.*|iso_publisher="Intent HQ <https://intentapp.dev>"|' \
     -e 's/^iso_application=.*/iso_application="Intent OS installer"/' \
     -e "s/^iso_version=.*/iso_version=\"$BUILD_ID\"/" \
-    -e 's|^file_permissions=\(|&\n  ["/usr/local/bin/intent-os-install"]="0:0:755"|' \
+    -e 's|^file_permissions=\(|&\n  ["/usr/local/bin/intent-os-install"]="0:0:755"\n  ["/usr/lib/intent-os/quirks"]="0:0:755"|' \
     "$profile/profiledef.sh"
 
   local etc=$profile/airootfs/etc/intent-os

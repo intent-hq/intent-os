@@ -1,0 +1,9 @@
+# Started and stopped by /usr/lib/intent-os/tablet-mode (sway bindswitch).
+[Unit]
+Description=Turn the screen with the device (tablet mode)
+PartOf=intent-os-session.target
+
+[Service]
+ExecStart=/usr/lib/intent-os/rotate follow
+Restart=on-failure
+RestartSec=2

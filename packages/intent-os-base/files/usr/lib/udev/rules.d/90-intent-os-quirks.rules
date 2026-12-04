@@ -1,0 +1,4 @@
+# Board quirks (/usr/share/intent-os/quirks.d): add the i2c devices the
+# firmware does not list when their bus appears, and label accelerometers.
+SUBSYSTEM=="i2c", ACTION=="add", KERNEL=="i2c-[0-9]*", RUN+="/usr/lib/intent-os/quirks i2c-added %k"
+SUBSYSTEM=="iio", ACTION=="add", KERNEL=="iio:device[0-9]*", RUN+="/usr/lib/intent-os/quirks iio-added %k"

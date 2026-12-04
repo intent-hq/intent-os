@@ -1,0 +1,9 @@
+# Started by /usr/lib/intent-os/quirks (udev) when a display or base
+# accelerometer appears; never on machines without both.
+[Unit]
+Description=Tablet mode from the hinge angle (two accelerometers)
+
+[Service]
+ExecStart=/usr/lib/intent-os/hinge
+Restart=on-failure
+RestartSec=10

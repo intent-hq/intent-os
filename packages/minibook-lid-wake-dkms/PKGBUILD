@@ -1,0 +1,28 @@
+# Chuwi MiniBook X U300: opening the lid does not wake the machine from
+# suspend (the ACPI lid has no wake resource). This module arms the EC's GPE
+# for wake. Built by DKMS for each kernel; the board quirk
+# (chuwi-minibook-x-u300 in intent-os-base's quirks.d) installs it.
+# Source: pxgray/minibook-x-u300-tablet-mode, kernel/minibook-lid-wake, at
+# commit 2c7706a4add77a62cda735ca08023f243edc8365. License: the source file's
+# SPDX tag, GPL-2.0-or-later (the repo has no top-level license file).
+pkgname=minibook-lid-wake-dkms
+pkgver=0.1
+pkgrel=1
+_commit=2c7706a4add77a62cda735ca08023f243edc8365
+pkgdesc='Lid-open wake from suspend for the Chuwi MiniBook X U300'
+url='https://github.com/pxgray/minibook-x-u300-tablet-mode'
+license=('GPL-2.0-or-later')
+arch=('any')
+depends=('dkms')
+makedepends=('git')
+source=("minibook::git+https://github.com/pxgray/minibook-x-u300-tablet-mode.git#commit=$_commit")
+sha256sums=('SKIP')
+
+package() {
+  cd minibook/kernel/minibook-lid-wake
+  local f
+  for f in dkms.conf Kbuild Makefile minibook_lid_wake.c; do
+    install -Dm644 "$f" "$pkgdir/usr/src/minibook-lid-wake-$pkgver/$f"
+  done
+  echo minibook_lid_wake | install -Dm644 /dev/stdin "$pkgdir/usr/lib/modules-load.d/minibook-lid-wake.conf"
+}

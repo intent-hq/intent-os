@@ -27,6 +27,7 @@ BTRFS_OPTS=noatime,compress=zstd:1
 AUTO=0 DISK="" PIN="" TIMEZONE="" AFTER=reboot HW="" REPO=""
 IMAGE=0 FIRSTBOOT=0 BOOTSTRAP=0 ESP_DEV="" ROOT_DEV="" CONSOLE="" ESP_VOLID=""
 APPLE_SILICON=intent-os-hw-apple-silicon
+QUIRKS=/usr/lib/intent-os/quirks
 ARCH=$(uname -m)
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
@@ -288,6 +289,12 @@ pci_ids() {
   done
 }
 
+# The board quirks table (intent-os-base's quirks.d, copied onto the ISO).
+board_quirks() {
+  [[ -x $QUIRKS ]] || return 0
+  "$QUIRKS" "$@"
+}
+
 # Hardware packages for this machine, chosen by the chips it has, not by model.
 hardware_packages() {
   [[ -n $HW ]] && { echo "$HW"; return; }
@@ -302,6 +309,9 @@ hardware_packages() {
   grep -q '^0x14e4:0x1570:' <<<"$ids" && pkgs+=(facetimehd-dkms linux-headers)
   # Intel graphics: video decode through VA-API.
   grep -q '^0x8086:0x[0-9a-f]*:0x03' <<<"$ids" && pkgs+=(libva-intel-driver)
+  # Board quirks (DMI): drivers a chip id cannot select.
+  local quirk
+  for quirk in $(board_quirks packages); do pkgs+=("$quirk"); done
   if (( ${#pkgs[@]} )); then
     printf '%s\n' "${pkgs[@]}" | awk '!seen[$0]++' | paste -sd' '
   fi
@@ -484,12 +494,6 @@ configure_system() {
       cmdline+=" console=ttyS0,115200 console=tty0"
     fi
   fi
-  # The Chuwi MiniBook X has a portrait panel mounted sideways. sway follows the
-  # kernel's panel orientation (keep in sync with the installer's GRUB menu).
-  if [[ $(cat /sys/class/dmi/id/sys_vendor 2>/dev/null) == CHUWI* ]] \
-    && [[ $(cat /sys/class/dmi/id/product_name 2>/dev/null) =~ ^MiniBook\ X\ *$ ]]; then
-    cmdline+=" video=DSI-1:panel_orientation=right_side_up fbcon=rotate:1"
-  fi
   if [[ $(hardware_packages) == intent-os-hw-t2 ]]; then
     cmdline+=" intel_iommu=on iommu=pt pm_async=off"
     # Boot the T2 kernel by default; Arch's kernel stays as a fallback.
@@ -507,6 +511,15 @@ configure_system() {
     -e 's/^GRUB_DISTRIBUTOR=.*/GRUB_DISTRIBUTOR="Intent OS"/' \
     -e "s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT=\"$cmdline\"/" \
     "$MNT/etc/default/grub"
+  # Board quirks (a sideways panel, for example) add kernel arguments. Read on
+  # each grub-mkconfig, so an updated quirks table reaches the boot menu.
+  cat >> "$MNT/etc/default/grub" <<'GRUB'
+
+# Intent OS board quirks: /usr/share/intent-os/quirks.d
+if [ -x /usr/lib/intent-os/quirks ]; then
+  GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX $(/usr/lib/intent-os/quirks kernel-args || true)"
+fi
+GRUB
   sed -i 's/^#\?GRUB_BTRFS_SUBMENUNAME=.*/GRUB_BTRFS_SUBMENUNAME="Intent OS snapshots"/' \
     "$MNT/etc/default/grub-btrfs/config" 2>/dev/null || true
   configure_pacman
@@ -535,6 +548,8 @@ pacman-key --init
 pacman-key --populate "$keyring"
 [[ -f /usr/share/pacman/keyrings/intent-os.gpg ]] && pacman-key --populate intent-os
 [[ -f /usr/share/pacman/keyrings/asahi-alarm.gpg ]] && pacman-key --populate asahi-alarm
+# Board quirk module options go into the initramfs.
+if [[ -x /usr/lib/intent-os/quirks ]]; then /usr/lib/intent-os/quirks write-modprobe >/dev/null; fi
 mkinitcpio -P
 if [[ -f /boot/Image && ! -f /boot/vmlinuz-linux ]]; then ln -f /boot/Image /boot/vmlinuz-linux; fi
 # Image builds install onto a bare filesystem image, so grub-install would leave

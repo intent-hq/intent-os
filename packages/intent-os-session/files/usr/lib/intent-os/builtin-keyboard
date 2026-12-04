@@ -1,0 +1,19 @@
+#!/bin/bash
+# builtin-keyboard on|off: tablet mode turns the built-in keyboard off, in the
+# kernel (input "inhibited"), so keyd's grab does not matter. Built-in means
+# not USB, Bluetooth or virtual (keyd's own keyboard is on the USB bus).
+# Run as root (tablet-mode calls it with sudo).
+set -euo pipefail
+
+case ${1:-} in
+  on) value=1 ;;
+  off) value=0 ;;
+  *) echo "usage: $0 on|off" >&2; exit 2 ;;
+esac
+
+for dev in /sys/class/input/input*; do
+  [[ -w $dev/inhibited ]] || continue
+  case $(<"$dev/id/bustype") in 0003|0005|0006) continue ;; esac
+  udevadm info -q property -p "$dev" 2>/dev/null | grep -qx ID_INPUT_KEYBOARD=1 || continue
+  [[ $(<"$dev/inhibited") == "$value" ]] || echo "$value" > "$dev/inhibited"
+done

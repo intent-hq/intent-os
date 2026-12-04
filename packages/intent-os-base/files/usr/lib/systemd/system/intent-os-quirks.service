@@ -1,0 +1,11 @@
+[Unit]
+Description=Apply Intent OS board quirks (module options, i2c devices)
+Documentation=file:///usr/share/intent-os/quirks.d
+After=systemd-udev-trigger.service systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/intent-os/quirks apply
+
+[Install]
+WantedBy=multi-user.target

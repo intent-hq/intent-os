@@ -23,7 +23,7 @@ DOCKER_ARM = docker run --rm --privileged --platform linux/arm64 \
 	$(ALARM_IMAGE) bash build/in-container.sh
 
 .PHONY: packages packages-arm64 image smoke lint clean alarm-image image-arm64 image-asahi smoke-arm64 \
-	sway-test sway-test-docker
+	sway-test sway-test-docker quirks-test
 
 packages:
 	$(DOCKER) packages
@@ -61,6 +61,10 @@ sway-test-docker:
 	docker build -q -t intent-os-sway-test tests/sway >/dev/null
 	docker run --rm -u "$(shell id -u):$(shell id -g)" -v "$(CURDIR)":/src -w /src \
 		intent-os-sway-test tests/sway-apps.sh out/sway-apps
+
+# Board quirks matching and the hinge angle, with fake DMI and sysfs data.
+quirks-test:
+	tests/quirks.sh
 
 lint:
 	shellcheck -x build/*.sh tests/*.sh asahi/*.sh iso/airootfs/usr/local/bin/intent-os-install \

@@ -1,0 +1,33 @@
+# Chuwi MiniBook X U300: the DSI panel sometimes boots blank or corrupted
+# ("DSI link not ready"). This module forces one i915 reprobe early in boot,
+# the same recovery a sleep and wake does. It must load from the initramfs,
+# before i915 finishes; with active=0 (the module default) it only logs. The
+# board quirk (chuwi-minibook-x-u300 in intent-os-base's quirks.d) installs
+# it and sets "options minibook_dsi_reinit active=1".
+# Source: pxgray/minibook-x-u300-tablet-mode, kernel/minibook-dsi-reinit, at
+# commit 2c7706a4add77a62cda735ca08023f243edc8365. License: the source file's
+# SPDX tag, GPL-2.0-or-later (the repo has no top-level license file).
+pkgname=minibook-dsi-reinit-dkms
+pkgver=0.1
+pkgrel=1
+_commit=2c7706a4add77a62cda735ca08023f243edc8365
+pkgdesc='Early i915 reprobe for the Chuwi MiniBook X U300 DSI panel'
+url='https://github.com/pxgray/minibook-x-u300-tablet-mode'
+license=('GPL-2.0-or-later')
+arch=('any')
+depends=('dkms' 'mkinitcpio')
+makedepends=('git')
+backup=('etc/mkinitcpio.conf.d/minibook-dsi-reinit.conf')
+source=("minibook::git+https://github.com/pxgray/minibook-x-u300-tablet-mode.git#commit=$_commit")
+sha256sums=('SKIP')
+
+package() {
+  cd minibook/kernel/minibook-dsi-reinit
+  local f
+  for f in dkms.conf Kbuild Makefile minibook_dsi_reinit.c; do
+    install -Dm644 "$f" "$pkgdir/usr/src/minibook-dsi-reinit-$pkgver/$f"
+  done
+  # "?": a kernel without the DKMS build (no headers yet) still gets an initramfs.
+  echo 'MODULES+=(minibook_dsi_reinit?)' |
+    install -Dm644 /dev/stdin "$pkgdir/etc/mkinitcpio.conf.d/minibook-dsi-reinit.conf"
+}
