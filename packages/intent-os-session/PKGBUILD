@@ -1,7 +1,7 @@
 # Kiosk session: sway shows only Intent plus a thin top bar with device controls.
 pkgname=intent-os-session
 pkgver=0.1.0
-pkgrel=8
+pkgrel=9
 pkgdesc="Intent OS session: kiosk compositor, PIN lock, device controls, supervision"
 arch=(any)
 url="https://github.com/intent-hq/intent-os"
@@ -12,6 +12,10 @@ depends=(intent-os-base intent-appimage sway swayidle hyprlock swaylock greetd x
 depends+=(grim slurp wl-clipboard)
 # Map Command shortcuts on Apple keyboards at the Linux input layer.
 depends+=(keyd)
+# Convertibles: the panel orientation (drm-info: drm_info) and, in tablet mode, the
+# accelerometer orientation (iio-sensor-proxy; udev starts it only on
+# machines with an accelerometer).
+depends+=(drm-info iio-sensor-proxy)
 # Record local battery and CPU diagnostics in SQLite via Python's standard library.
 depends+=(python)
 # Passkeys in Intent's browser: a phone signs in over Bluetooth LE (FIDO hybrid,

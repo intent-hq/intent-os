@@ -1,0 +1,37 @@
+#!/bin/bash
+# sway bindswitch tablet:on|off (a firmware tablet switch, or intent-os-hinge).
+# Tablet mode: the screen turns with the device, and the built-in keyboard
+# and touchpad are off. Laptop mode: the panel's normal orientation, and
+# everything on again. External (USB, Bluetooth) devices always stay on.
+set -euo pipefail
+
+mode=${1:-}
+[[ $mode == on || $mode == off ]] || { echo "usage: $0 on|off" >&2; exit 2; }
+
+# sway identifiers (vendor:product:name) of the built-in touchpads.
+builtin_touchpads() {
+  local dev bus name
+  for dev in /sys/class/input/input*; do
+    bus=$(<"$dev/id/bustype")
+    case $bus in 0003|0005|0006) continue ;; esac  # USB, Bluetooth, virtual
+    udevadm info -q property -p "$dev" 2>/dev/null | grep -qx ID_INPUT_TOUCHPAD=1 || continue
+    name=$(<"$dev/name")
+    printf '%d:%d:%s\n' "0x$(<"$dev/id/vendor")" "0x$(<"$dev/id/product")" "${name// /_}"
+  done
+}
+
+events=enabled
+[[ $mode == on ]] && events=disabled
+while read -r id; do
+  [[ -n $id ]] && swaymsg -q input "$id" events "$events"
+done < <(builtin_touchpads)
+# keyd grabs every keyboard and types through its own virtual keyboard, so a
+# sway rule cannot turn off the built-in one. The kernel can (root only).
+sudo -n /usr/lib/intent-os/builtin-keyboard "$mode" || true
+
+if [[ $mode == on ]]; then
+  systemctl --user start intent-os-autorotate.service
+else
+  systemctl --user stop intent-os-autorotate.service
+  /usr/lib/intent-os/rotate panel || true
+fi

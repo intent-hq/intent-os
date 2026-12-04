@@ -97,18 +97,20 @@ Open `http://127.0.0.1:40339` on the device to see the last 24 hours.
 | Path | Purpose |
 |---|---|
 | `packages/intent-appimage` | Released Intent AppImage; seeds the owner's self-updating copy |
-| `packages/intent-os-base` | Base system: kernel, btrfs + snapper, network, audio, owner tools |
-| `packages/intent-os-session` | sway kiosk, PIN lock, top bar with device controls, Intent supervision |
+| `packages/intent-os-base` | Base system: kernel, btrfs + snapper, network, audio, owner tools, board quirks table (`quirks.d`), hinge-angle tablet mode |
+| `packages/intent-os-session` | sway kiosk, PIN lock, top bar with device controls, Intent supervision, rotation and tablet mode |
 | `packages/intent-os-update` | Staged idle-time updates and restart hints |
 | `packages/intent-os-hw-mac` | Intel Macs without T2: fn keys, wake fix, FaceTime HD firmware download. The installer adds drivers by chip: `broadcom-wl-dkms` (BCM4360 Wi-Fi), `facetimehd-dkms` (FaceTime HD), `libva-intel-driver` (Intel graphics) |
 | `packages/intent-os-hw-macbookair6` | Compatibility package for earlier MacBook Air 6,x installs; pulls in the above |
 | `packages/facetimehd-dkms` | FaceTime HD camera driver (from the AUR package) |
+| `packages/minibook-lid-wake-dkms`, `packages/minibook-dsi-reinit-dkms` | Chuwi MiniBook X U300: lid-open wake, DSI panel reprobe at boot (installed by its board quirk) |
 | `packages/intent-os-hw-apple-silicon` | Apple silicon (M1, M2) on Asahi Linux: kernel, m1n1/U-Boot, GPU, speakers |
 | `asahi/install.sh` | macOS script that runs the Asahi installer with the Intent OS image |
 | `packages/intent-os-hw-t2` | Intel Macs with the T2 chip (2018–2020): t2linux kernel, Wi-Fi firmware, audio, fans, Touch Bar |
 | `iso/` | Additions to the archiso `releng` profile, including the installer |
 | `build/in-container.sh` | Builds signed packages and the netinstall ISO |
 | `tests/smoke.sh` | QEMU test: install, boot, Intent window visible, unlock with the PIN |
+| `tests/quirks.sh` | Board quirks matching and the hinge angle, with fake DMI and sysfs data (`make quirks-test`) |
 | `channel/archive-date` | Default Arch Linux Archive snapshot date |
 
 ## Build

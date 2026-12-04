@@ -198,17 +198,64 @@ stateDiagram-v2
 5. **Tests:** by hand on a T2 Mac. The QEMU boot test covers the T2 kernel on generic
    hardware through the live ISO.
 
-## 7b. Chuwi MiniBook X (untested)
+## 7b. Convertibles and board quirks
 
-1. **Screen.** The panel is portrait-native (1200×1920 MIPI-DSI) and mounted sideways.
-   On SMBIOS vendor `CHUWI*` and product `MiniBook X`, the installer's GRUB menu and the
-   installed system add `video=DSI-1:panel_orientation=right_side_up fbcon=rotate:1`
-   (the values U300 owners use). sway applies the kernel's panel orientation itself.
+1. **Hardware is chosen by chip; board quirks are the exception.** The installer picks
+   drivers by PCI id. Only what a chip cannot tell (a sideways panel, an accelerometer
+   the firmware does not list) goes in the quirks table, `intent-os-base`'s
+   `/usr/share/intent-os/quirks.d/*.conf`. Each entry matches DMI strings
+   (`sys_vendor`, `product_name`, `board_name`, `chassis_type`, ...) with extended
+   regexes and gives kernel arguments, extra packages, module options, i2c devices
+   to add (`new_device`), iio labels and hinge calibration. `/usr/lib/intent-os/quirks`
+   reads it for every user:
+   - the installer (packages, and module options before the initramfs build);
+   - the live ISO's GRUB menu (built from the table, matched with GRUB's `smbios`);
+   - `grub-mkconfig` on the installed system (`/etc/default/grub` adds the kernel
+     arguments), so an updated table reaches the boot menu (a pacman hook rebuilds
+     `grub.cfg` and the initramfs when this machine's values change);
+   - `intent-os-quirks.service` and a udev rule at boot (module options, i2c devices,
+     accelerometer labels).
+   `tests/quirks.sh` checks the matching with fake DMI and sysfs data.
+2. **Rotation.** `session-start` sets each built-in panel's sway transform from the
+   kernel's "panel orientation" property (`drm_info`). sway does the same by itself today.
+3. **Tablet mode.** sway's `bindswitch tablet:on/off` runs `tablet-mode`, for any
+   `SW_TABLET_MODE` switch: from the firmware, or from `intent-os-hinge`. In tablet mode
+   the screen follows the accelerometer (`iio-sensor-proxy`, `monitor-sensor`;
+   `intent-os-autorotate.service`), built-in touchpads are off (sway input rules), and
+   built-in keyboards are off in the kernel (`inhibited`; keyd grabs every keyboard, so a
+   sway rule cannot reach them). USB and Bluetooth devices stay on. In laptop mode the
+   panel goes back to its normal orientation. There is no on-screen keyboard yet, so the
+   PIN lock needs laptop mode.
+4. **Hinge angle.** With a display and a base accelerometer (kernel iio labels
+   `accel-display` and `accel-base`, or labels from the quirks), udev starts
+   `intent-os-hinge.service`. It computes the hinge angle and reports tablet mode through
+   a uinput `SW_TABLET_MODE` switch (python-evdev), with dead bands and a 0.75 s debounce.
+   It clears the switch whenever it stops. Machines without both accelerometers start
+   none of this.
+
+### Chuwi MiniBook X (untested on the device)
+
+1. **Screen (every MiniBook X).** The panel is portrait-native (1200×1920 MIPI-DSI) and
+   mounted sideways. The quirk adds `video=DSI-1:panel_orientation=right_side_up
+   fbcon=rotate:1` (the values U300 owners use) until the stock kernel's panel quirk
+   covers the U300.
 2. **Touch.** The touchscreen is USB, which sway does not treat as built in.
    `session-start` maps every touchscreen to the single built-in output, so touch
    follows the rotation.
-3. **Not covered:** tablet mode. Folding does not disable the keyboard and touchpad, and
-   there is no on-screen keyboard.
+3. **U300 board** (Core i3-U300; DMI `chassis_type` 31, the N100/N150 boards report 10).
+   From [pxgray/minibook-x-u300-tablet-mode](https://github.com/pxgray/minibook-x-u300-tablet-mode)
+   at `2c7706a`:
+   - the base accelerometer (`mxc4005` at `0x15` on `i2c-3`), which ACPI does not
+     list, is added at boot; the display one is `MDA6655:00` on `i2c-1`;
+   - hinge calibration from 18 readings on one unit (offsets, hinge axis, mounting
+     rotation, the laptop and tablet ranges, a base-tilt check for a closing lid);
+   - `minibook-lid-wake-dkms`: opening the lid wakes the machine from suspend;
+   - `minibook-dsi-reinit-dkms`: one early i915 reprobe for a DSI panel that sometimes
+     boots blank (in the initramfs, `active=1`).
+   The kernel modules are GPL-2.0-or-later (SPDX tags). The Goodix touchscreen fix
+   from [fstanis/chuwi-minibook](https://github.com/fstanis/chuwi-minibook) is for the
+   N150's I2C touchscreen and does not apply. Its LPSS I2C spike-suppression module is
+   not packaged: nothing shows I2C errors on the U300.
 
 ## 8. aarch64 (UTM on Apple silicon, UEFI ARM machines)
 

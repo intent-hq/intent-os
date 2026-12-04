@@ -12,6 +12,9 @@ depends=(
   networkmanager wpa_supplicant sudo polkit zram-generator
   pipewire pipewire-pulse pipewire-alsa wireplumber mesa noto-fonts noto-fonts-emoji
   git openssh nodejs npm ripgrep jq less man-db nano which github-cli
+  # Tablet mode from the hinge angle on convertibles with two accelerometers
+  # (/usr/lib/intent-os/hinge reports it through a uinput switch).
+  python-evdev
 )
 # Laptop and desktop firmware only. The full linux-firmware set (Qualcomm,
 # Mellanox, NVIDIA, Marvell, ...) would push the ISO past GitHub's 2 GiB limit.
@@ -35,4 +38,8 @@ package() {
   chmod 0750 "$pkgdir/etc/sudoers.d"
   chmod 0440 "$pkgdir/etc/sudoers.d/10-intent-os"
   chmod 0755 "$pkgdir/etc/grub.d/05_intent-os" "$pkgdir"/usr/lib/intent-os/*
+  # Board quirks (quirks.d): module options and i2c devices at boot. It exits
+  # at once on machines no entry matches.
+  install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+  ln -s ../intent-os-quirks.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/intent-os-quirks.service"
 }

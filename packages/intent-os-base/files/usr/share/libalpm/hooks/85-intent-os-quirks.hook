@@ -1,0 +1,13 @@
+# A new quirks table: update module options (and the initramfs) and the
+# kernel arguments in grub.cfg when they changed for this machine.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/share/intent-os/quirks.d/*
+Target = usr/lib/intent-os/quirks
+
+[Action]
+Description = Applying Intent OS board quirks...
+When = PostTransaction
+Exec = /usr/lib/intent-os/quirks pacman-hook

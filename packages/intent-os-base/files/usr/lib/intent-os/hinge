@@ -1,0 +1,269 @@
+#!/usr/bin/python3
+"""Tablet mode from the hinge angle, for convertibles with two accelerometers.
+
+Finds the display and base accelerometers by iio label (the kernel's
+accel-display and accel-base labels, or /run/intent-os/iio/<label> links the
+board quirks make), computes the hinge angle, and reports tablet mode with a
+uinput SW_TABLET_MODE switch, which sway (bindswitch tablet:on/off) reads.
+
+The angle: both gravity vectors are moved into the base sensor's frame, and
+the display vector's rotation around the hinge axis, seen from the base
+vector, is the hinge angle in degrees, in [0, 360). The board quirks give the
+calibration (hinge_* keys in quirks.d). Without them the kernel's mount
+matrices must put both sensors in the standard device frame: x along the
+hinge, z out of the screen or up from the keyboard. Then 0 is closed, 90 is
+upright and 180 is flat.
+
+  hinge                run (intent-os-hinge.service)
+  hinge --angle B D    print angle, base tilt and state for raw readings
+                       B and D, each "x,y,z" (tests and calibration)
+"""
+import glob
+import math
+import os
+import signal
+import subprocess
+import sys
+import time
+
+SYS = os.environ.get("INTENT_OS_SYSFS", "/sys")
+RUN_DIR = os.environ.get("INTENT_OS_RUN_DIR", "/run/intent-os")
+QUIRKS = os.environ.get("INTENT_OS_QUIRKS", "/usr/lib/intent-os/quirks")
+POLL_SECONDS = 0.25
+DEBOUNCE_SECONDS = 0.75
+FIND_SECONDS = 20
+# Below this length (of a unit vector's part across the hinge) a sensor
+# points along the hinge, so the angle is not defined: keep the state.
+MIN_ACROSS_HINGE = 0.25
+
+DEFAULTS = {
+    "mount_matrix": "apply",
+    "offset_base": "0 0 0",
+    "offset_display": "0 0 0",
+    "axis": "1 0 0",
+    "rotation": "1 0 0 0",
+    "zero": "180",
+    "level": "0 0 1",
+    "laptop": "0-190",
+    "tablet": "200-340",
+    "tilt": "0",
+}
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def config():
+    conf = dict(DEFAULTS)
+    for key in DEFAULTS:
+        try:
+            out = subprocess.run([QUIRKS, "get", "hinge_" + key], capture_output=True,
+                                 text=True, check=True).stdout.split("\n")[0].strip()
+        except (OSError, subprocess.CalledProcessError):
+            out = ""
+        if out:
+            conf[key] = out
+    return conf
+
+
+def floats(text, n):
+    v = [float(x) for x in text.replace(",", " ").split()]
+    if len(v) != n:
+        raise ValueError(f"expected {n} numbers: {text!r}")
+    return v
+
+
+def ranges(text):
+    """'146-180 180-360:tilt' -> [(146.0, 180.0, False), (180.0, 360.0, True)]"""
+    out = []
+    for part in text.split():
+        span, _, gate = part.partition(":")
+        lo, hi = span.split("-")
+        out.append((float(lo), float(hi), gate == "tilt"))
+    return out
+
+
+def sub(a, b):
+    return [x - y for x, y in zip(a, b)]
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def scale(a, s):
+    return [x * s for x in a]
+
+
+def unit(a):
+    n = math.sqrt(dot(a, a))
+    return scale(a, 1 / n) if n > 1e-9 else None
+
+
+def rotate(q, v):
+    """Rotates v by the unit quaternion q = (w, x, y, z)."""
+    w, u = q[0], q[1:]
+    t = scale(cross(u, v), 2)
+    return [a + b + c for a, b, c in zip(v, scale(t, w), cross(u, t))]
+
+
+class Hinge:
+    def __init__(self, conf):
+        self.offset_base = floats(conf["offset_base"], 3)
+        self.offset_display = floats(conf["offset_display"], 3)
+        self.axis = unit(floats(conf["axis"], 3))
+        q = floats(conf["rotation"], 4)
+        self.unrotate = [q[0], -q[1], -q[2], -q[3]]
+        self.zero = float(conf["zero"])
+        self.level = unit(floats(conf["level"], 3))
+        self.laptop = ranges(conf["laptop"])
+        self.tablet = ranges(conf["tablet"])
+        self.tilt_gate = float(conf["tilt"])
+
+    def angle(self, base, display):
+        """(hinge angle or None, base tilt from level) for raw readings."""
+        u = unit(sub(base, self.offset_base))
+        w = unit(sub(display, self.offset_display))
+        if u is None or w is None:
+            return None, 0.0
+        tilt = math.degrees(math.acos(max(-1.0, min(1.0, dot(u, self.level)))))
+        w = rotate(self.unrotate, w)
+        across = sub(u, scale(self.axis, dot(u, self.axis)))
+        w_across = sub(w, scale(self.axis, dot(w, self.axis)))
+        if math.sqrt(dot(across, across)) < MIN_ACROSS_HINGE or \
+                math.sqrt(dot(w_across, w_across)) < MIN_ACROSS_HINGE:
+            return None, tilt
+        e1 = unit(across)
+        e2 = cross(self.axis, e1)
+        phi = math.degrees(math.atan2(dot(w, e2), dot(w, e1)))
+        return (phi + self.zero) % 360, tilt
+
+    def state(self, angle, tilt, tablet):
+        """Next state (True = tablet) from the current one; dead bands keep it."""
+        if angle is None:
+            return tablet
+        if tablet:
+            return not any(lo <= angle <= hi for lo, hi, _ in self.laptop)
+        return any(lo <= angle <= hi and (not gated or tilt > self.tilt_gate)
+                   for lo, hi, gated in self.tablet)
+
+
+def find(label):
+    for path in glob.glob(f"{SYS}/bus/iio/devices/iio:device*/label"):
+        try:
+            with open(path) as f:
+                if f.read().strip() == label:
+                    return os.path.dirname(path)
+        except OSError:
+            pass
+    link = f"{RUN_DIR}/iio/{label}"
+    return os.path.realpath(link) if os.path.exists(link) else None
+
+
+def mount_matrix(dev):
+    for name in ("in_accel_mount_matrix", "mount_matrix"):
+        try:
+            with open(f"{dev}/{name}") as f:
+                rows = f.read().strip().split(";")
+            return [floats(r, 3) for r in rows]
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+class Sensor:
+    def __init__(self, dev, use_matrix):
+        self.dev = dev
+        self.matrix = mount_matrix(dev) if use_matrix else None
+
+    def read(self):
+        v = []
+        for axis in "xyz":
+            with open(f"{self.dev}/in_accel_{axis}_raw") as f:
+                v.append(float(f.read()))
+        if self.matrix:
+            v = [dot(row, v) for row in self.matrix]
+        return v
+
+
+def run():
+    deadline = time.monotonic() + FIND_SECONDS
+    while True:
+        display, base = find("accel-display"), find("accel-base")
+        if display and base:
+            break
+        if time.monotonic() > deadline:
+            log("no display and base accelerometer pair; nothing to do")
+            return 0
+        time.sleep(1)
+    conf = config()
+    hinge = Hinge(conf)
+    use_matrix = conf["mount_matrix"] != "ignore"
+    display, base = Sensor(display, use_matrix), Sensor(base, use_matrix)
+    log(f"display {display.dev}, base {base.dev}")
+
+    import evdev  # python-evdev; imported here so --angle works without it
+    from evdev import ecodes
+    switch = evdev.UInput({ecodes.EV_SW: [ecodes.SW_TABLET_MODE]},
+                          name="Intent OS hinge tablet switch", bustype=ecodes.BUS_VIRTUAL)
+
+    def report(on):
+        switch.write(ecodes.EV_SW, ecodes.SW_TABLET_MODE, 1 if on else 0)
+        switch.syn()
+
+    def stop(*_):
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    tablet = False
+    candidate, since = None, 0.0
+    first = True
+    try:
+        while True:
+            angle, tilt = hinge.angle(base.read(), display.read())
+            nxt = hinge.state(angle, tilt, tablet)
+            now = time.monotonic()
+            if first:
+                tablet, first = nxt, False
+                log(f"start in {'tablet' if tablet else 'laptop'} mode")
+                report(tablet)
+            elif nxt == tablet:
+                candidate = None
+            elif candidate != nxt:
+                candidate, since = nxt, now
+            elif now - since >= DEBOUNCE_SECONDS:
+                tablet, candidate = nxt, None
+                log(f"{'tablet' if tablet else 'laptop'} mode (angle {angle:.0f}, tilt {tilt:.0f})")
+                report(tablet)
+            time.sleep(POLL_SECONDS)
+    finally:
+        # Never leave the keyboard off: clear the switch before it goes away.
+        report(False)
+        switch.close()
+
+def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--angle":
+        hinge = Hinge(config())
+        angle, tilt = hinge.angle(floats(sys.argv[2], 3), floats(sys.argv[3], 3))
+        state = "tablet" if hinge.state(angle, tilt, False) else "laptop"
+        shown = "none" if angle is None else f"{angle:.1f}"
+        print(f"angle={shown} tilt={tilt:.1f} state={state}")
+        return 0
+    if len(sys.argv) != 1:
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        return run()
+    except OSError as e:
+        log(f"accelerometer read failed: {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

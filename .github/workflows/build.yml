@@ -37,6 +37,8 @@ jobs:
           fetch-depth: 0
       - name: Lint
         run: make lint
+      - name: Board quirks test
+        run: make quirks-test
       - name: Pick snapshot date and build id
         id: ids
         env:
@@ -70,8 +72,12 @@ jobs:
           [[ $archive == "$ARCHIVE_DATE" ]] || exit 0
           git rev-parse --verify "refs/tags/$tag^{commit}" >/dev/null || exit 0
           # Compare to the last published installer, including changes from earlier pushes.
+          # The ISO also carries intent-os-base's board quirks table.
           if git diff --quiet "refs/tags/$tag" HEAD -- . \
-            ':(exclude)packages/**' ':(exclude)docs/**' ':(exclude)README.md'; then
+            ':(exclude)packages/**' ':(exclude)docs/**' ':(exclude)README.md' &&
+            git diff --quiet "refs/tags/$tag" HEAD -- \
+              packages/intent-os-base/files/usr/lib/intent-os/quirks \
+              packages/intent-os-base/files/usr/share/intent-os/quirks.d; then
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
           fi
 
