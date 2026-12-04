@@ -142,24 +142,40 @@ stateDiagram-v2
 
 ## 6. Updates
 
-1. **Staged snapshot.** Devices use `archive.archlinux.org/repos/<date>`. CI builds a
-   nightly image on yesterday's snapshot, installs and boots it in QEMU, and only then
-   publishes `channel.env` (date + build id). Devices never move to a date that has not
-   passed the test, and never move backwards.
-2. **When.** `intent-os-update.timer` checks hourly. It runs only when the session's
+1. **Staged snapshot.** x86_64 devices use the Arch Linux Archive snapshot for a date.
+   CI builds a nightly image on yesterday's snapshot, installs and boots it in QEMU, and
+   only then publishes `channel.env` (date + build id). Devices never move to a date that
+   has not passed the test, and never move backwards. aarch64 devices (Arch Linux ARM has
+   no archive) use the Arch Linux ARM packages the channel's build used.
+2. **Download hosts.** Every download comes from `static.intentapp.dev` first: CloudFront
+   over a private S3 bucket that only CI's main-branch role can write. After the boot
+   test, `build/publish-static.sh` copies there the installers, the `intent-os` repo,
+   `channel.env`, and the Arch packages an install downloads: for x86_64 the snapshot's
+   `core` and `extra` databases and every package any hardware selection installs
+   (`arch/<date>/$repo/os/$arch`), for aarch64 the databases and packages the build
+   resolved (`arch/alarm/<build>/$arch/$repo`). Each mirrorlist then names the upstream
+   hosts: x86_64 `archive.archlinux.org/repos/<date>`, then the geo and Rackspace mirrors;
+   aarch64 the direct Arch Linux ARM mirrors; the `intent-os` repo and the channel their
+   GitHub releases. A file missing from the copy returns 403, and pacman tries the next
+   server, so a partial copy never breaks an install. Packages, ISOs and snapshot paths
+   are cached for a year; databases, `channel.env` and the `latest` pointers for 60 s.
+   Snapshots stay while the new or previous channel, or the newest installer, names them.
+   The Apple silicon installer reads `installer_data.json` from `static.intentapp.dev`
+   and falls back to the GitHub release, whose copy names the GitHub copy of the image.
+3. **When.** `intent-os-update.timer` checks hourly. It runs only when the session's
    logind IdleHint is set (5 min idle) and the device is on AC power.
-3. **Incremental.** An update is `pacman -Su`: it downloads only packages that changed.
+4. **Incremental.** An update is `pacman -Su`: it downloads only packages that changed.
    Each CI build stamps the Intent OS packages `0.1.0.<build time>`, so a changed
    package is always newer. `sudo /usr/lib/intent-os/update --now` updates at once.
-4. **Snapshots.** snap-pac takes btrfs pre/post snapshots around every pacman run.
-5. **Intent** is not part of the OS update. It updates its own AppImage, which the
+5. **Snapshots.** snap-pac takes btrfs pre/post snapshots around every pacman run.
+6. **Intent** is not part of the OS update. It updates its own AppImage, which the
    owner's account owns, and asks before it restarts. Running agents are never stopped
    by an OS update.
-6. **Undo.** The update wraps itself in a snapper pre/post pair and records it in
+7. **Undo.** The update wraps itself in a snapper pre/post pair and records it in
    `/var/lib/intent-os/last-update`. The top bar then shows an undo icon; after a
    confirmation, `undo-update` runs `snapper undochange pre..post`, skips that build until
    a newer one is published, and restarts.
-7. **Reboot hint.** A pacman hook marks `/run/intent-os/reboot-required` after kernel,
+8. **Reboot hint.** A pacman hook marks `/run/intent-os/reboot-required` after kernel,
    firmware, systemd, glibc, Mesa, sway, or Wi-Fi driver updates. A dot on **Restart**
    shows it. The device never reboots by itself for an update.
 

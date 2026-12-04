@@ -13,9 +13,11 @@ Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Install on a MacBook Air (Early 2014)
 
-1. Download the newest `intent-os-*.iso` from
-   [Releases](https://github.com/intent-hq/intent-os/releases) and check it against
-   `SHA256SUMS`.
+1. Download the newest installer,
+   [intent-os-x86_64.iso](https://static.intentapp.dev/os/iso/latest/intent-os-x86_64.iso),
+   and check it against
+   [SHA256SUMS](https://static.intentapp.dev/os/iso/latest/SHA256SUMS)
+   (`sha256sum -c SHA256SUMS --ignore-missing`).
 2. Write it to a USB stick (8 GB or larger), for example
    `sudo dd if=intent-os.iso of=/dev/sdX bs=4M conv=fsync status=progress`.
 3. Plug the stick into the Air. Hold **Option** while it starts, then pick **EFI Boot**.
@@ -60,7 +62,7 @@ Apple silicon Macs cannot start from a USB stick. Intent OS installs next to mac
 the Asahi Linux installer. In macOS Terminal run:
 
 ```sh
-curl -fsSL https://github.com/intent-hq/intent-os/releases/latest/download/install-apple-silicon.sh | sh
+curl -fsSL https://static.intentapp.dev/os/iso/latest/install-apple-silicon.sh | sh
 ```
 
 Give Intent OS at least 20 GB and choose **Intent OS**. Follow the installer's restart
@@ -69,10 +71,11 @@ M3 and newer chips are not supported yet.
 
 ## Run in a VM on an Apple silicon Mac (UTM)
 
-Each release has two netinstall ISOs: `*-x86_64.iso` and `*-aarch64.iso`. On an Apple
-silicon Mac, use the `aarch64` one.
+Each release has two netinstall ISOs: x86_64 and aarch64. On an Apple silicon Mac, use
+the aarch64 one.
 
-1. Install [UTM](https://mac.getutm.app/) and download `intent-os-*-aarch64.iso`.
+1. Install [UTM](https://mac.getutm.app/) and download
+   [intent-os-aarch64.iso](https://static.intentapp.dev/os/iso/latest/intent-os-aarch64.iso).
 2. In UTM, choose **Create a New Virtual Machine → Virtualize → Linux**, pick the ISO as
    the boot image, and give it at least 4 GB of memory, 4 CPU cores and a 32 GB disk.
 3. In the VM settings, set **Display** to `virtio-gpu-pci` (not `virtio-ramfb`) and
@@ -127,6 +130,14 @@ CI (`.github/workflows/build.yml`) builds, runs the boot test, and publishes onl
 that pass. It signs packages with the `INTENT_OS_SIGNING_KEY` secret and publishes the
 signed pacman repo that installed devices use for Intent OS updates. Intent updates
 itself.
+
+Every download comes from `https://static.intentapp.dev` (CloudFront over a private S3
+bucket; `build/publish-static.sh`), with the upstream hosts as fallbacks: the installers
+(`os/iso/<build>/`, newest in `os/iso/latest/` and `os/iso/latest.json`), the `intent-os`
+repo (`os/repo/<arch>/`), the update channel (`os/channel/channel.env`), and a copy of
+the Arch packages installs download (`arch/<date>/` for x86_64, `arch/alarm/<build>/` for
+aarch64). The [GitHub releases](https://github.com/intent-hq/intent-os/releases) carry
+the same installers, repo and channel.
 
 Package signing key: `F599 5B78 7437 2B7F 456E  A124 55F5 3DF0 24F2 A49A`
 (ed25519, expires 2029-11-16). Public key: [keys/intent-os.asc](keys/intent-os.asc).

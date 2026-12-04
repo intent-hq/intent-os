@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install Intent OS on an Apple silicon Mac (M1, M2). Run from macOS Terminal:
-#   curl -fsSL https://github.com/intent-hq/intent-os/releases/latest/download/install-apple-silicon.sh | sh
+#   curl -fsSL https://static.intentapp.dev/os/iso/latest/install-apple-silicon.sh | sh
 # It runs the Asahi Linux installer (the build Asahi ALARM uses) with the
 # Intent OS image. macOS stays installed; the installer makes room for Intent OS.
 # Based on asahi-alarm's installer-bootstrap.sh (MIT).
@@ -25,7 +25,9 @@ if true; then
 
     export VERSION_FLAG="https://asahi-alarm.org/latest"
     export INSTALLER_BASE="https://asahi-alarm.org/"
-    export INSTALLER_DATA="https://github.com/intent-hq/intent-os/releases/latest/download/installer_data.json"
+    # The image list and image come from static.intentapp.dev; GitHub's copy
+    # of the list (which names GitHub's copy of the image) is the fallback.
+    INSTALLER_DATA_URLS="https://static.intentapp.dev/os/iso/latest/installer_data.json https://github.com/intent-hq/intent-os/releases/latest/download/installer_data.json"
     export REPO_BASE="https://asahi-alarm.org/"
 
     TMP=/tmp/intent-os-install
@@ -41,10 +43,18 @@ if true; then
     echo "  Version: $PKG_VER"
     PKG="installer-$PKG_VER.tar.gz"
     curl --no-progress-meter -L -o "$PKG" "$INSTALLER_BASE/$PKG"
-    if ! curl --no-progress-meter -L -o installer_data.json "$INSTALLER_DATA"; then
+    INSTALLER_DATA=""
+    for url in $INSTALLER_DATA_URLS; do
+        if curl --no-progress-meter -fL -o installer_data.json "$url"; then
+            INSTALLER_DATA=$url
+            break
+        fi
+    done
+    if [ -z "$INSTALLER_DATA" ]; then
         echo "  Could not download the Intent OS image list. Check the network."
         exit 1
     fi
+    export INSTALLER_DATA
     tar xf "$PKG"
 
     echo
