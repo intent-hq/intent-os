@@ -1,75 +1,80 @@
 #!/bin/bash
 # Rotation of the built-in screen.
-#   rotate panel    the kernel's "panel orientation" for each built-in panel
-#                   (session start, laptop mode)
-#   rotate follow   follow the accelerometer through iio-sensor-proxy
-#                   (tablet mode: intent-os-autorotate.service)
+#   rotate save     at session start: remember the transform sway gave each
+#                   built-in output (sway follows the kernel's "panel
+#                   orientation", such as the Chuwi MiniBook X's sideways panel)
+#   rotate panel    go back to that transform (laptop mode)
+#   rotate follow   follow the accelerometer through iio-sensor-proxy, on top
+#                   of that transform (tablet mode: intent-os-autorotate.service)
 # Touch stays mapped to the built-in output (session-start), and sway turns
 # touch input with the output's transform.
 set -euo pipefail
 
-builtin_outputs() {
-  swaymsg -t get_outputs | jq -r '.[].name | select(test("^(eDP|LVDS|DSI)-"))'
+state=${XDG_RUNTIME_DIR:?}/intent-os/panel-transform
+
+builtin_transforms() {
+  swaymsg -t get_outputs | jq -r '.[] | select(.name | test("^(eDP|LVDS|DSI)-")) | "\(.name)\t\(.transform // "normal")"'
 }
 
-# "<connector type>\t<orientation>" for each connected built-in panel whose
-# driver sets the property (from a kernel quirk or video=...:panel_orientation=).
-panel_orientations() {
-  drm_info -j 2>/dev/null | jq -r '
-    .[] | .connectors[]? | select(.status == 1)
-    | ({"7": "LVDS", "14": "eDP", "16": "DSI"})[.type | tostring] as $type | select($type)
-    | .properties["panel orientation"] as $p | select($p)
-    | "\($type)\t\($p.spec[] | select(.value == $p.value) | .name)"'
-}
-
-# sway transforms, as wlroots and Mutter map them.
-panel_transform() {
+degrees() {
   case $1 in
-    "Normal") echo normal ;;
-    "Left Side Up") echo 90 ;;
-    "Upside Down") echo 180 ;;
-    "Right Side Up") echo 270 ;;
+    90) echo 90 ;;
+    180) echo 180 ;;
+    270) echo 270 ;;
+    *) echo 0 ;;
   esac
 }
 
-sensor_transform() {
+transform() {
+  case $(( $1 % 360 )) in
+    0) echo normal ;;
+    *) echo $(( $1 % 360 )) ;;
+  esac
+}
+
+save() {
+  mkdir -p "${state%/*}"
+  builtin_transforms > "$state.tmp"
+  mv "$state.tmp" "$state"
+}
+
+panel() {
+  [[ -s $state ]] || return 0
+  local name base
+  while IFS=$'\t' read -r name base; do
+    swaymsg -q output "$name" transform "$base"
+  done < "$state"
+}
+
+# Device orientation from iio-sensor-proxy, in sway's transform degrees.
+sensor_degrees() {
   case $1 in
-    normal) echo normal ;;
+    normal) echo 0 ;;
     left-up) echo 90 ;;
     bottom-up) echo 180 ;;
     right-up) echo 270 ;;
   esac
 }
 
-panel() {
-  local outputs type orientation transform matches
-  outputs=$(builtin_outputs)
-  while IFS=$'\t' read -r type orientation; do
-    transform=$(panel_transform "$orientation")
-    # Only when one built-in output has this connector type.
-    matches=$(grep -c "^$type-" <<<"$outputs" || true)
-    [[ -n $transform && $matches == 1 ]] || continue
-    swaymsg -q output "$(grep "^$type-" <<<"$outputs")" transform "$transform"
-  done < <(panel_orientations)
-}
-
 follow() {
-  local outputs line orientation transform
-  outputs=$(builtin_outputs)
-  [[ -n $outputs && $(wc -l <<<"$outputs") == 1 ]] || exit 0
+  [[ -s $state && $(wc -l < "$state") == 1 ]] || exit 0
+  local name base line orientation sensor
+  IFS=$'\t' read -r name base < "$state"
+  base=$(degrees "$base")
   stdbuf -oL monitor-sensor --accel | while read -r line; do
     case $line in
       *"orientation changed: "*) orientation=${line##*: } ;;
       *"Has accelerometer (orientation: "*) orientation=${line#*orientation: }; orientation=${orientation%%[,)]*} ;;
       *) continue ;;
     esac
-    transform=$(sensor_transform "$orientation")
-    [[ -n $transform ]] && swaymsg -q output "$outputs" transform "$transform"
+    sensor=$(sensor_degrees "$orientation")
+    [[ -n $sensor ]] && swaymsg -q output "$name" transform "$(transform $(( base + sensor )))"
   done
 }
 
 case ${1:-} in
+  save) save ;;
   panel) panel ;;
   follow) follow ;;
-  *) echo "usage: $0 panel|follow" >&2; exit 2 ;;
+  *) echo "usage: $0 save|panel|follow" >&2; exit 2 ;;
 esac

@@ -216,8 +216,9 @@ stateDiagram-v2
    - `intent-os-quirks.service` and a udev rule at boot (module options, i2c devices,
      accelerometer labels).
    `tests/quirks.sh` checks the matching with fake DMI and sysfs data.
-2. **Rotation.** `session-start` sets each built-in panel's sway transform from the
-   kernel's "panel orientation" property (`drm_info`). sway does the same by itself today.
+2. **Rotation.** sway turns each built-in panel by the kernel's "panel orientation"
+   property. `session-start` saves that transform (`rotate save`); laptop mode goes back
+   to it, and tablet mode adds the accelerometer's rotation on top of it.
 3. **Tablet mode.** sway's `bindswitch tablet:on/off` runs `tablet-mode`, for any
    `SW_TABLET_MODE` switch: from the firmware, or from `intent-os-hinge`. In tablet mode
    the screen follows the accelerometer (`iio-sensor-proxy`, `monitor-sensor`;
