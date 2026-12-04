@@ -243,7 +243,10 @@ jobs:
         if: needs.ids.outputs.installer_tag == ''
         run: |
           cat out/iso/SHA256SUMS out-arm64/iso/SHA256SUMS out-arm64/asahi/SHA256SUMS.apple-silicon > SHA256SUMS
-          gh release create "iso-$BUILD_ID" out/iso/*.iso out-arm64/iso/*.iso SHA256SUMS \
+          # Tag the built commit: without --target the tag lands on main's tip,
+          # which may already be a later push, and the next build then reuses
+          # this installer for changes it does not contain.
+          gh release create "iso-$BUILD_ID" --target "$GITHUB_SHA" out/iso/*.iso out-arm64/iso/*.iso SHA256SUMS \
             out-arm64/asahi/*.zip out-arm64/asahi/installer_data.json out-arm64/asahi/install-apple-silicon.sh \
             --title "Intent OS $BUILD_ID" \
             --notes "Netinstall ISOs for x86_64 and aarch64 (UEFI PCs, Intel Macs including T2, and VMs such as UTM on Apple silicon). Apple silicon Macs (M1, M2, untested): run install-apple-silicon.sh from macOS. Arch snapshot $ARCHIVE_DATE (x86_64). $(grep INTENT_VERSION out/channel.env)"
@@ -254,8 +257,28 @@ jobs:
             gh release view "repo-$arch" >/dev/null 2>&1 || \
               gh release create "repo-$arch" --title "Intent OS package repo ($arch)" --notes "pacman repo. Do not download by hand." --latest=false
           done
-          gh release upload repo-x86_64 out/repo/* --clobber
-          gh release upload repo-aarch64 out-arm64/repo/* --clobber
+          # Each build uploads every package under a new version, and a release
+          # holds at most 1000 assets. Keep the files the new and the previous
+          # package index list (a device may be mid-update on the previous one)
+          # and delete the rest.
+          for pair in x86_64:out/repo aarch64:out-arm64/repo; do
+            arch=${pair%%:*} dir=${pair#*:}
+            prev=$(mktemp -d)
+            if gh release download "repo-$arch" -p intent-os.db -D "$prev" 2>/dev/null; then
+              tar -xf "$prev/intent-os.db" -C "$prev"
+            fi
+            gh release upload "repo-$arch" "$dir"/* --clobber
+            {
+              ls "$dir"
+              grep -h -A1 '^%FILENAME%$' "$prev"/*/desc 2>/dev/null | grep -v -e '^%FILENAME%$' -e '^--$' |
+                while read -r f; do echo "$f"; echo "$f.sig"; done || true
+            } | sort -u > "$prev/keep"
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/repo-$arch" -q .id)
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" -q '.[] | "\(.id) \(.name)"' |
+              while read -r asset name; do
+                grep -qxF "$name" "$prev/keep" || gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset"
+              done
+          done
       - name: Advance update channel
         run: |
           gh release view channel >/dev/null 2>&1 || \
