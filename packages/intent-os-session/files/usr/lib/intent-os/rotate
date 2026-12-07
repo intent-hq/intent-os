@@ -4,13 +4,19 @@
 #                   built-in output (sway follows the kernel's "panel
 #                   orientation", such as the Chuwi MiniBook X's sideways panel)
 #   rotate panel    go back to that transform (laptop mode)
-#   rotate follow   follow the accelerometer through iio-sensor-proxy, on top
-#                   of that transform (tablet mode: intent-os-autorotate.service)
+#   rotate follow   follow the accelerometer through iio-sensor-proxy
+#                   (tablet mode: intent-os-autorotate.service)
+# sway's transform turns the panel from its native scan-out orientation, and
+# the display accelerometer reports in that same frame, so tablet mode uses
+# the accelerometer's orientation as is (no base added). At session start, in
+# laptop mode, the accelerometer must agree with sway's upright transform;
+# when it reads left and right the other way, they are swapped from then on.
 # Touch stays mapped to the built-in output (session-start), and sway turns
 # touch input with the output's transform.
 set -euo pipefail
 
 state=${XDG_RUNTIME_DIR:?}/intent-os/panel-transform
+swapped=${XDG_RUNTIME_DIR:?}/intent-os/sensor-swapped
 
 builtin_transforms() {
   swaymsg -t get_outputs | jq -r '.[] | select(.name | test("^(eDP|LVDS|DSI)-")) | "\(.name)\t\(.transform // "normal")"'
@@ -36,6 +42,31 @@ save() {
   mkdir -p "${state%/*}"
   builtin_transforms > "$state.tmp"
   mv "$state.tmp" "$state"
+  (calibrate || true) &
+}
+
+# The orientation iio-sensor-proxy reports now, or nothing within 3 s.
+current_orientation() {
+  command -v monitor-sensor >/dev/null || return 0
+  timeout 3 stdbuf -oL monitor-sensor --accel 2>/dev/null | while read -r line; do
+    case $line in
+      *"Has accelerometer (orientation: "*)
+        line=${line#*orientation: }; echo "${line%%[,)]*}"; break ;;
+    esac
+  done || true
+}
+
+calibrate() {
+  rm -f "$swapped"
+  [[ $(wc -l < "$state") == 1 ]] || return 0
+  local name base orientation
+  IFS=$'\t' read -r name base < "$state"
+  orientation=$(current_orientation)
+  case $orientation in left-up|right-up) ;; *) return 0 ;; esac
+  base=$(degrees "$base")
+  if [[ $(sensor_degrees "$orientation" 1) == "$base" && $(sensor_degrees "$orientation") != "$base" ]]; then
+    touch "$swapped"
+  fi
 }
 
 panel() {
@@ -47,28 +78,30 @@ panel() {
 }
 
 # Device orientation from iio-sensor-proxy, in sway's transform degrees.
+# The optional second argument 1 reads left and right the other way.
 sensor_degrees() {
+  local swap=${2:-0}
   case $1 in
     normal) echo 0 ;;
-    left-up) echo 90 ;;
+    left-up) (( swap )) && echo 270 || echo 90 ;;
     bottom-up) echo 180 ;;
-    right-up) echo 270 ;;
+    right-up) (( swap )) && echo 90 || echo 270 ;;
   esac
 }
 
 follow() {
   [[ -s $state && $(wc -l < "$state") == 1 ]] || exit 0
-  local name base line orientation sensor
+  local name base line orientation sensor swap=0
   IFS=$'\t' read -r name base < "$state"
-  base=$(degrees "$base")
+  [[ -e $swapped ]] && swap=1
   stdbuf -oL monitor-sensor --accel | while read -r line; do
     case $line in
       *"orientation changed: "*) orientation=${line##*: } ;;
       *"Has accelerometer (orientation: "*) orientation=${line#*orientation: }; orientation=${orientation%%[,)]*} ;;
       *) continue ;;
     esac
-    sensor=$(sensor_degrees "$orientation")
-    [[ -n $sensor ]] && swaymsg -q output "$name" transform "$(transform $(( base + sensor )))"
+    sensor=$(sensor_degrees "$orientation" "$swap")
+    [[ -n $sensor ]] && swaymsg -q output "$name" transform "$(transform "$sensor")"
   done
 }
 

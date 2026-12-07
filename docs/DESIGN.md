@@ -234,7 +234,9 @@ stateDiagram-v2
    `tests/quirks.sh` checks the matching with fake DMI and sysfs data.
 2. **Rotation.** sway turns each built-in panel by the kernel's "panel orientation"
    property. `session-start` saves that transform (`rotate save`); laptop mode goes back
-   to it, and tablet mode adds the accelerometer's rotation on top of it.
+   to it. In tablet mode the accelerometer's orientation is used as is (it reports in
+   the panel's native frame, like sway's transform); a check at login swaps left and
+   right when it disagrees with the upright transform.
 3. **Tablet mode.** sway's `bindswitch tablet:on/off` runs `tablet-mode`, for any
    `SW_TABLET_MODE` switch: from the firmware, or from `intent-os-hinge`. In tablet mode
    the screen follows the accelerometer (`iio-sensor-proxy`, `monitor-sensor`;
