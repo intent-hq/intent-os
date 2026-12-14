@@ -3,7 +3,7 @@
 # itself (alpha channel by default). CI bumps pkgver and sha256sums daily
 # from the cloudlands-releases alpha feed.
 pkgname=intent-appimage
-pkgver=2.463.0
+pkgver=2.467.0
 pkgrel=1
 pkgdesc="Intent AppImage (seed for the self-updating owner copy)"
 arch=(x86_64 aarch64)
@@ -15,8 +15,8 @@ _base="https://github.com/intent-hq/cloudlands-releases/releases/download/v${pkg
 source_x86_64=("Intent-${pkgver}.AppImage::${_base}/Intent-${pkgver}.AppImage")
 source_aarch64=("Intent-${pkgver}.AppImage::${_base}/Intent-${pkgver}-arm64.AppImage")
 noextract=("Intent-${pkgver}.AppImage")
-sha256sums_x86_64=('1764f0845dac1ffe6cd718fc9a5a840c6c359b976060690bdff7688667cb2780')
-sha256sums_aarch64=('a8786398757bf997f8ba5770964d383243908e01d6b7b2564466e4742973d98e')
+sha256sums_x86_64=('315c0793d62687418ae77a89aa16cd4bb5a556622d4be17ceebc9cbe7289da49')
+sha256sums_aarch64=('2a10fbf1af687e95abebe91daa8141c1f917ed0b4d52945133fb90ae4fbcd9ca')
 
 package() {
   install -Dm755 "Intent-${pkgver}.AppImage" "$pkgdir/usr/share/intent-os/Intent.AppImage"
