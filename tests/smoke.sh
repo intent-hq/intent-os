@@ -195,5 +195,7 @@ ls -l "$OUT"/*.png 2>/dev/null || echo "warning: no screenshots were saved"
 (( booted )) || fail "Intent window never appeared (no INTENT_OS_BOOT_OK on serial)"
 grep -q "INTENT_OS_BOOT_OK tz=/usr/share/zoneinfo/$TZ_UNDER_TEST" "$OUT/boot.log" ||
   fail "time zone not set to $TZ_UNDER_TEST ($(grep -ao 'INTENT_OS_BOOT_OK tz=[^ ]*' "$OUT/boot.log" | head -n1))"
+grep -qE "INTENT_OS_GIT_LFS version=git-lfs/[^ ]+ process=git-lfs filter-process;" "$OUT/boot.log" ||
+  fail "git-lfs not installed or not configured in /etc/gitconfig ($(grep -ao 'INTENT_OS_GIT_LFS [^;]*;' "$OUT/boot.log" | head -n1))"
 [[ -z $windows_error ]] || fail "$windows_error (see windows.png, boot.log)"
-result "PASS: installed, booted, Intent window visible, time zone kept, two windows on workspaces 1 and 2, Super+Left/Right switch"
+result "PASS: installed, booted, Intent window visible, time zone kept, git-lfs ready, two windows on workspaces 1 and 2, Super+Left/Right switch"

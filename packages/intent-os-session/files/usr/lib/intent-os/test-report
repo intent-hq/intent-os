@@ -6,6 +6,11 @@
 set -u
 modprobe -q qemu_fw_cfg 2>/dev/null || true
 [[ -r /sys/firmware/qemu_fw_cfg/by_name/opt/intent-os/test/raw ]] || exit 0
+git_lfs=$(sudo -Hu intent git-lfs --version 2>/dev/null | awk '{print $1}' || true)
+lfs_process=$(sudo -Hu intent git config --get filter.lfs.process 2>/dev/null || true)
+lfs_line="INTENT_OS_GIT_LFS version=${git_lfs:-missing} process=${lfs_process:-missing};"
+echo "$lfs_line"
+echo "<2>$lfs_line" 2>/dev/null >/dev/kmsg || true
 last=""
 while sleep 1; do
   sock=$(compgen -G '/run/user/*/sway-ipc.*.sock' | head -n1) || continue

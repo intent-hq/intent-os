@@ -1,0 +1,15 @@
+# Arch's git-lfs package installs /usr/bin/git-lfs without registering its
+# clean, smudge, and process filters in /etc/gitconfig. Register them without
+# owning /etc/gitconfig so existing owner settings and upgrades never conflict.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = git-lfs
+Target = intent-os-base
+
+[Action]
+Description = Enabling Git LFS filters in /etc/gitconfig...
+When = PostTransaction
+Depends = git-lfs
+Exec = /usr/bin/sh -c 'umask 022; /usr/bin/git config --system --get-regexp "^filter\.lfs\." >/dev/null 2>&1 || /usr/bin/git-lfs install --system --skip-repo'

@@ -18,7 +18,7 @@ base layer.
    packages from the Arch snapshot the image was tested with and the signed `intent-os`
    repo, so it installs the set that passed the boot test. It needs a network.
    Installed systems get laptop and desktop firmware, including Intel SOF audio (no Qualcomm, Mellanox, NVIDIA,
-   Marvell).
+   Marvell), plus owner CLI tools including `git` and `git-lfs` (a pacman hook registers the LFS filters in `/etc/gitconfig` so LFS-backed workspaces clone out of the box).
 3. **OS updates are `pacman -Syu`** against the pinned snapshot, plus the signed
    `intent-os` repo for Intent OS packages. **Intent updates itself** in the app.
 
