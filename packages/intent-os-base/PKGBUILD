@@ -12,6 +12,10 @@ depends=(
   networkmanager wpa_supplicant sudo polkit zram-generator
   pipewire pipewire-pulse pipewire-alsa wireplumber mesa noto-fonts noto-fonts-emoji
   git openssh nodejs npm ripgrep jq less man-db nano which github-cli
+  # Git LFS support so Intent workspaces can clone and check out LFS-backed
+  # repositories out of the box (90-intent-os-git-lfs.hook registers its filters
+  # in /etc/gitconfig).
+  git-lfs
   # Tablet mode from the hinge angle on convertibles with two accelerometers
   # (/usr/lib/intent-os/hinge reports it through a uinput switch).
   python-evdev
